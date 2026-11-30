@@ -20,4 +20,4 @@
 
 GitHub Actions 每次 push 也会跑 `.github/workflows/docs.yml`，少一个文件都会失败。
 
-- [releases/v0.5.0.1.md](releases/v0.5.0.1.md)：0.5.0.1 的修复与注意事项。
+- [releases/v0.5.1.1.md](releases/v0.5.1.1.md)：0.5.1.1 的修复与注意事项。
