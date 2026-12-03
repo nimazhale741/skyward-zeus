@@ -12,31 +12,24 @@
 | 项 | 值 |
 | --- | --- |
 | 上游 | `kirklin/skyward` **v0.5.0** |
-| 叠加 | diting 分支的 WLAN 预热/已保存网络，加上 zeus 0.5.1.1 的修复（边缘返回、安装加速、模块管理、KernelSU 兼容链接、data/keymint 库、WLAN release、avbctl 双槽） |
+| 叠加 | diting 的 WLAN 预热/已保存网络，加上 zeus 0.5.1.x：边缘返回、安装加速、模块管理、KernelSU/Magisk/FolkPatch Root 管理、AVB 页面、预测性返回、记住密码、ART 清理、安装看门狗等 |
 | 实测系统 | `OS4.0.0.44.XPBCNXM`（zeus，A/B，slot a） |
 | WLAN | 原厂 `cnss2` 会等 modem DMS 约 11 秒；用 `tools/patch_vendor_boot.py` 给自己机器的 vendor_boot 打补丁后，开机约 15 秒可上网 |
 
-## 0.5.1.1 改了什么
+## 0.5.1.3 改了什么
 
-- **边缘返回**：24dp 边缘区，整行列表也能从边缘滑；水平优先，不再第一次触发下拉。
-- **安装加速**：本地 zip 直接读文件（不走 FUSE）、4 MiB 写、写前 discard、大镜像只回读头/中/尾窗口；同 ROM 实测约 260 秒 → 57 秒。
-- **模块管理**：高级 → 模块管理，列出 `/data/adb/modules`，可启用/禁用/删除（`remove` 标记）/全部禁用。
-- **KernelSU 兼容**：安装脚本前创建 `boot`、`init_boot`、`vendor_boot`、`dtbo`、`vbmeta` 的无后缀链接。
-- **data/keymint**：起服务前复制 `libvndksupport.so`、`libdl_android.so` 到 `/system/lib64`；等 ADSP running。
-- **WLAN release / avbctl 双槽**：关 WLAN 时写回 `fs_ready=0`；`avbctl` 的 enable/disable 同时处理两个槽。
-- **四段版本号**：`0.5.1.1`（Cargo 三段 `0.5.0` + fork patch `1`）。
-
-> 刷改版 ROM 后如果无限重启，先判断是不是 verity：进 recovery 执行
-> `avbctl disable-verity` + `avbctl disable-verification`。关闭后开机快；
-> 开启 verity 时改版系统校验不过会无限重启（关闭状态下开机约 15~30 秒，开启时约 3~4 分钟）。
-> KernelSU 只装管理器 APK；不要刷 KernelSU 的 boot 补丁 zip，会替换 Hook 自带内核导致 bootloop。
+- **Root 管理**：首页 → Root 管理，支持 KernelSU、Magisk、FolkPatch，装/恢复、模块管理、刷机后自动修补。
+- **FolkPatch**：空 SuperKey + 管理器签名授权，不需要抄 key；kpimg 0.13.9；在线检查版本、下载 APK（GitHub 加速、续传、SHA-256）。
+- **AVB 页面**：两个开关（关闭要二次确认）、vbmeta 备份/写回/删除；说明文字分列列表上下。
+- **首页布局**：清除数据下面是 Root 管理、AVB 校验；高级里不再有模块管理。
+- **0.5.1 功能线**：WAL 修复、记住密码、自动解密、ART 清理、密码错误本地化、安装后关 AVB、安装看门狗、update_engine 收尾、下载删除、文件排序、预测性返回、双击亮屏、震动强度。
 
 ## 我该刷哪个？
 
 | 我想要 | 用哪个文件 | 刷到哪里 |
 | --- | --- | --- |
-| 用上 Skyward recovery | `skyward-v0.5.1.1-zeus.img`（release） | `recovery_a` |
-| recovery 里“更新 Skyward” | `skyward-v0.5.1.1-zeus-OS4.0.0.44.XPBCNXM.zip`（release） | 不刷，放手机里给更新用 |
+| 用上 Skyward recovery | `skyward-v0.5.1.3-zeus.img`（release） | `recovery_a` |
+| recovery 里“更新 Skyward” | `skyward-v0.5.1.3-zeus-OS4.0.0.44.XPBCNXM.zip`（release） | 不刷，放手机里给更新用 |
 | 修 WiFi 那 11 秒 | **用 `tools/patch_vendor_boot.py` 打自己机器的 vendor_boot** | `vendor_boot_a`（打完后） |
 | 自己编译 | `patches/0001-diting-0.5.0.patch` + `scripts/setup.sh` | 不刷 |
 
@@ -77,7 +70,7 @@ cd ..
 
 ```powershell
 adb reboot bootloader
-fastboot flash recovery_a "skyward-v0.5.1.1-zeus.img"
+fastboot flash recovery_a "skyward-v0.5.1.3-zeus.img"
 fastboot set_active a
 fastboot reboot
 # 等约 35 秒系统起来后
