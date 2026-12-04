@@ -16,6 +16,11 @@
 | 实测系统 | `OS4.0.0.44.XPBCNXM`（zeus，A/B，slot a） |
 | WLAN | 原厂 `cnss2` 会等 modem DMS 约 11 秒；用 `tools/patch_vendor_boot.py` 给自己机器的 vendor_boot 打补丁后，开机约 15 秒可上网 |
 
+## 0.5.1.6 改了什么
+
+- 修「更新 Skyward」仍失败：LZ4 压缩块上限从 8 MiB 放宽到 16 MiB，实测块 8,416,422 字节。
+- 独立验证 0.5.1.6 镜像 14 个 LZ4 块全部解开，输出约 113.9 MB。
+
 ## 0.5.1.5 改了什么
 
 - **更新 Skyward 不再安装失败**：LZ4 legacy 大块 ramdisk 逐块解码，82 MB 镜像校验通过。
@@ -45,8 +50,8 @@
 
 | 我想要 | 用哪个文件 | 刷到哪里 |
 | --- | --- | --- |
-| 用上 Skyward recovery | `skyward-v0.5.1.5-zeus.img`（release） | `recovery_a` |
-| recovery 里“更新 Skyward” | `skyward-v0.5.1.5-zeus-OS4.0.0.44.XPBCNXM.zip`（release） | 不刷，放手机里给更新用 |
+| 用上 Skyward recovery | `skyward-v0.5.1.6-zeus.img`（release） | `recovery_a` |
+| recovery 里“更新 Skyward” | `skyward-v0.5.1.6-zeus-OS4.0.0.44.XPBCNXM.zip`（release） | 不刷，放手机里给更新用 |
 | 修 WiFi 那 11 秒 | **用 `tools/patch_vendor_boot.py` 打自己机器的 vendor_boot** | `vendor_boot_a`（打完后） |
 | 自己编译 | `patches/0001-diting-0.5.0.patch` + `scripts/setup.sh` | 不刷 |
 
@@ -87,7 +92,7 @@ cd ..
 
 ```powershell
 adb reboot bootloader
-fastboot flash recovery_a "skyward-v0.5.1.5-zeus.img"
+fastboot flash recovery_a "skyward-v0.5.1.6-zeus.img"
 fastboot set_active a
 fastboot reboot
 # 等约 35 秒系统起来后
