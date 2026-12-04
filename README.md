@@ -16,6 +16,13 @@
 | 实测系统 | `OS4.0.0.44.XPBCNXM`（zeus，A/B，slot a） |
 | WLAN | 原厂 `cnss2` 会等 modem DMS 约 11 秒；用 `tools/patch_vendor_boot.py` 给自己机器的 vendor_boot 打补丁后，开机约 15 秒可上网 |
 
+## 0.5.1.5 改了什么
+
+- **更新 Skyward 不再安装失败**：LZ4 legacy 大块 ramdisk 逐块解码，82 MB 镜像校验通过。
+- APK 已最新不再提示下载：比较已安装 APK 的 versionCode。
+- 恢复/写入完成卡片重新进入页面时清掉。
+- APK 开机安装脚本：写日志、等启动完成、重试 3 次，成功才删除自己。
+
 ## 0.5.1.4 改了什么
 
 - 安装不再因 recovery 识别失败（`BlockTooBig`）而中止；读不出来只记录原因。
@@ -38,8 +45,8 @@
 
 | 我想要 | 用哪个文件 | 刷到哪里 |
 | --- | --- | --- |
-| 用上 Skyward recovery | `skyward-v0.5.1.4-zeus.img`（release） | `recovery_a` |
-| recovery 里“更新 Skyward” | `skyward-v0.5.1.4-zeus-OS4.0.0.44.XPBCNXM.zip`（release） | 不刷，放手机里给更新用 |
+| 用上 Skyward recovery | `skyward-v0.5.1.5-zeus.img`（release） | `recovery_a` |
+| recovery 里“更新 Skyward” | `skyward-v0.5.1.5-zeus-OS4.0.0.44.XPBCNXM.zip`（release） | 不刷，放手机里给更新用 |
 | 修 WiFi 那 11 秒 | **用 `tools/patch_vendor_boot.py` 打自己机器的 vendor_boot** | `vendor_boot_a`（打完后） |
 | 自己编译 | `patches/0001-diting-0.5.0.patch` + `scripts/setup.sh` | 不刷 |
 
@@ -80,7 +87,7 @@ cd ..
 
 ```powershell
 adb reboot bootloader
-fastboot flash recovery_a "skyward-v0.5.1.4-zeus.img"
+fastboot flash recovery_a "skyward-v0.5.1.5-zeus.img"
 fastboot set_active a
 fastboot reboot
 # 等约 35 秒系统起来后
