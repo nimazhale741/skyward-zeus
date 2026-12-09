@@ -1,0 +1,622 @@
+//! What the phone's own secure services need before they will run inside a
+//! recovery: the libraries their partitions were built against, and a
+//! service directory that knows the phone describes them.
+
+use anyhow::{ensure, Context, Result};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Where a phone keeps the bundles of shared libraries its own partitions
+/// were built against.
+const BUNDLE_DIRS: [&str; 4] = ["/mnt/system_ext/apex", "/mnt/system/system/apex", "/mnt/product/apex", "/vendor/apex"];
+
+/// The file inside a bundle that holds its filesystem. It is stored whole,
+/// so the bundle can be opened where it lies.
+const BUNDLE_IMAGE: &str = "apex_payload.img";
+
+/// Where Android opens its bundles, and the directory of 64-bit libraries
+/// inside one.
+const BUNDLE_MOUNT: &str = "/apex";
+
+/// Where the bundles are copied to before they are mounted, away from the
+/// installed system an install takes off.
+const BUNDLE_COPY: &str = "/tmp/skyward-bundles";
+const BUNDLE_LIBS: &str = "lib64";
+
+/// Which build of the vendor interface the phone's own partitions were
+/// made for.
+const VENDOR_INTERFACE: &str = "ro.vndk.version";
+
+/// Where a recovery looks for the descriptions of the services the running
+/// system carries, and the one the recovery writes there of the phone's
+/// own.
+const RECOVERY_DESCRIPTIONS: &str = "/system/etc/vintf/manifest";
+const PHONE_DESCRIPTION: &str = "phone.xml";
+
+/// The name init knows the service directory by, and the program it runs.
+const DIRECTORY_SERVICE: &str = "servicemanager";
+
+/// Where init says which process each of its services runs as, one
+/// property per service, the service's name following this.
+const SERVICE_PIDS: &str = "init.svc_debug_pid.";
+
+/// How long a service init starts again may take to register again.
+const REGISTER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long init may take to see a service it stopped gone.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The loader a program built to run before anything is mounted asks for,
+/// and where the installed system keeps the one it was built for: in the
+/// bundle that carries the rest of its own runtime.
+const EARLY_LOADER: &str = "/system/bin/bootstrap/linker64";
+const RUNTIME_BUNDLE: &str = "com.android.runtime";
+const BUNDLE_LOADER: &str = "bin/linker64";
+
+/// Which programs may register which hardware services, and where the
+/// directory for those services looks for that.
+const SERVICE_LABELS: [&str; 2] = [
+    "/mnt/system/system/etc/selinux/plat_hwservice_contexts",
+    "/mnt/system/system/etc/selinux/plat_service_contexts",
+];
+const RECOVERY_LABELS: &str = "/system/etc/selinux";
+
+/// The binder drivers' own filesystem. A phone whose kernel keeps the driver
+/// a module, as this one does, has no nodes until something mounts it: a
+/// stock recovery mounts none of it, and its init starts no service that
+/// would.
+const BINDERFS: &str = "/dev/binderfs";
+
+/// The nodes the phone's programs open, each inside the driver's filesystem.
+const BINDER_NODES: [&str; 3] = ["binder", "vndbinder", "hwbinder"];
+
+/// Mount the driver's filesystem where it is not mounted yet, and put the
+/// nodes the phone's programs open at the names they ask for. Best effort:
+/// a kernel that has no driver leaves the recovery as it was.
+pub fn ensure_binder_nodes() {
+    let dir = Path::new(BINDERFS);
+    if !dir.exists() {
+        if fs::create_dir_all(dir).is_err() {
+            return;
+        }
+        // SAFETY: the three strings outlive the call, and mount reads them only.
+        let made = unsafe { libc::mount(c"binder".as_ptr(), c"/dev/binderfs".as_ptr(), c"binder".as_ptr(), 0, std::ptr::null()) };
+        if made != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EBUSY) {
+            return;
+        }
+    }
+    for name in BINDER_NODES {
+        let node = Path::new("/dev").join(name);
+        let inside = dir.join(name);
+        if !node.exists() && inside.exists() {
+            let _ = std::os::unix::fs::symlink(&inside, &node);
+        }
+        if node.exists() {
+            let _ = fs::set_permissions(&node, std::os::unix::fs::PermissionsExt::from_mode(0o666));
+        }
+    }
+}
+
+/// The directories the phone's own services register with, as the installed
+/// system carries them. A recovery's image may carry neither: the phone's
+/// programs still need one, so the recovery starts these itself.
+const DIRECTORY_ROOT: &str = "/skyward/hidl";
+
+/// The version the phone's vendor image names, read where its own build
+/// properties are: the programs in it were built against that version.
+fn vendor_sdk() -> Option<u32> {
+    let text = fs::read_to_string("/vendor/build.prop").ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("ro.vendor.build.version.sdk="))
+        .and_then(|value| value.trim().parse().ok())
+}
+
+/// The folder of service directories of that version, where the recovery
+/// carries them. A phone whose installed system is the version its vendor
+/// image is needs none: the installed system's own directory serves.
+fn companion() -> Option<PathBuf> {
+    let dir = Path::new(DIRECTORY_ROOT).join(format!("a{}", vendor_sdk()?));
+    dir.is_dir().then_some(dir)
+}
+
+/// The libraries a companion program of that version is built against.
+pub fn companion_libraries() -> Option<PathBuf> {
+    companion().map(|dir| dir.join("lib"))
+}
+
+/// The programs to try as one of the two service directories, the one that
+/// matches the phone's own services first: a directory of another version
+/// takes no registration from them, and answers none of their lookups.
+fn directory_programs(name: &str, fallbacks: &[&str]) -> Vec<String> {
+    let mut programs = Vec::new();
+    if let Some(dir) = companion() {
+        programs.push(dir.join(name).display().to_string());
+    }
+    programs.extend(fallbacks.iter().map(|fallback| fallback.to_string()));
+    programs
+}
+
+fn directory_kinds() -> [(String, Vec<String>); 2] {
+    [
+        ("servicemanager".to_string(), directory_programs("servicemanager", &["/system/bin/servicemanager", "/mnt/system/system/bin/servicemanager"])),
+        ("hwservicemanager".to_string(), directory_programs("hwservicemanager", &["/system/bin/hwservicemanager", "/mnt/system_ext/bin/hwservicemanager"])),
+    ]
+}
+
+/// The libraries to start a directory with: one the recovery carries of its
+/// own version keeps to that version's libraries.
+fn directory_libraries_for(program: &str) -> Result<String> {
+    match companion() {
+        // A directory the recovery carries comes with the libraries of its own
+        // version, and must not be given the installed system's first: those
+        // are of another version, and a program of this one stops as it starts.
+        Some(dir) if Path::new(program).starts_with(&dir) => {
+            Ok(format!("{}/lib:/system/lib64:/vendor/lib64", dir.display()))
+        }
+        _ => directory_libraries(),
+    }
+}
+
+/// The driver the phone's hardware services talk over, as they expect to
+/// find it and as a recovery has it.
+const HARDWARE_DRIVER: &str = "/dev/hwbinder";
+const HARDWARE_DRIVER_NODE: &str = "/dev/binderfs/hwbinder";
+
+/// The directory for those services is itself one of them, and it turns
+/// itself off when the running system does not describe it.
+const HARDWARE_DIRECTORY: &str = "android.hidl.manager@1.2::IServiceManager/default";
+
+/// The name the phone's init knows that directory's program by, which is
+/// also how the two directories are told apart here, and the property it
+/// sets once it takes registrations: on the phone init waits for it before
+/// it starts a service of that kind, which is turned away and ends where
+/// it comes first.
+const HARDWARE_DIRECTORY_PROGRAM: &str = "hwservicemanager";
+const HARDWARE_DIRECTORY_READY: &str = "hwservicemanager.ready";
+
+/// What says the directory is off. It is read by the services, and in a
+/// recovery there is nothing else to set it.
+const DIRECTORY_OFF: &str = "hwservicemanager.disabled";
+
+/// Where a recovery is given the descriptions of the services the running
+/// system carries. A recovery has no framework of its own, so this is read
+/// as the framework's description of what it offers.
+const RECOVERY_MANIFEST: &str = "/system/etc/vintf/manifest.xml";
+
+/// What the directory for the phone's hardware services of the older kind
+/// needs before it will run inside a recovery. The program is the installed
+/// system's own: it is built to run before any partition is mounted, so it
+/// asks for a loader under a name a recovery does not carry; it decides what
+/// may register from labels a recovery does not carry either; and it reads
+/// the driver under a name that a recovery, which has the driver's own
+/// filesystem, does not have.
+///
+/// `wanted` names the hardware services that will be asked for.
+pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
+    ensure_binder_nodes();
+    // A loader and the lowest libraries are built together and agree
+    // between them on how a program's own storage is laid out, so the
+    // installed system's programs are loaded by the installed system's
+    // loader rather than by the older one a recovery carries.
+    let loader = Path::new(EARLY_LOADER);
+    let from = bundle(RUNTIME_BUNDLE)?
+        .map(|at| at.join(BUNDLE_LOADER))
+        .filter(|p| p.is_file())
+        .with_context(|| format!("the installed system carries no {RUNTIME_BUNDLE}, which holds the loader its own programs ask for"))?;
+    let dir = loader.parent().expect("the loader is in a directory");
+    fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    // Made under the recovery's own umask the folder is root's alone, and
+    // the programs that ask for this loader run as the users their init
+    // scripts name: as the system's own folder is, it is open to all.
+    fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .with_context(|| format!("open {} to every user", dir.display()))?;
+    if loader.exists() {
+        fs::remove_file(loader).with_context(|| format!("take away {}", loader.display()))?;
+    }
+    std::os::unix::fs::symlink(&from, loader).with_context(|| format!("point {} at {}", loader.display(), from.display()))?;
+    let driver = Path::new(HARDWARE_DRIVER);
+    if !driver.exists() {
+        std::os::unix::fs::symlink(HARDWARE_DRIVER_NODE, driver)
+            .with_context(|| format!("point {HARDWARE_DRIVER} at {HARDWARE_DRIVER_NODE}"))?;
+    }
+    // The system's own init opens the driver to every program, as it does
+    // /dev/binder; a recovery's, which uses none of it, leaves it root's
+    // alone, and the directory and the services that register with it run
+    // as the users their init scripts name.
+    fs::set_permissions(driver, std::os::unix::fs::PermissionsExt::from_mode(0o666))
+        .with_context(|| format!("open {HARDWARE_DRIVER} to every program"))?;
+    fs::create_dir_all(RECOVERY_LABELS).with_context(|| format!("make {RECOVERY_LABELS}"))?;
+    // The directory reads both of these as the user its init script names,
+    // and what the recovery makes under its own umask is root's alone: they
+    // are given the modes the system's own copies have.
+    fs::set_permissions(RECOVERY_LABELS, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .with_context(|| format!("open {RECOVERY_LABELS} to every user"))?;
+    // The directories label the services they hand out from these, and turn
+    // away a lookup of one they cannot label: a recovery carries neither,
+    // and starts a directory from the installed system, so its own copies
+    // come along.
+    for from in SERVICE_LABELS.map(Path::new) {
+        let into = Path::new(RECOVERY_LABELS).join(from.file_name().expect("a named file"));
+        fs::copy(from, &into).with_context(|| format!("copy {} to {}", from.display(), into.display()))?;
+    }
+    // A recovery ramdisk need not keep the folder the manifest goes in: a stock
+    // recovery describes no hardware service, so its image leaves it out.
+    if let Some(dir) = Path::new(RECOVERY_MANIFEST).parent() {
+        fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    }
+    fs::write(RECOVERY_MANIFEST, describe_hardware(wanted)?).with_context(|| format!("write {RECOVERY_MANIFEST}"))?;
+    fs::set_permissions(RECOVERY_MANIFEST, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+        .with_context(|| format!("let every user read {RECOVERY_MANIFEST}"))?;
+    // The directory turns itself off when it cannot find its own
+    // description, and a run of it before this was written may have left
+    // that behind.
+    skyward_sys::set_prop(DIRECTORY_OFF, "false")?;
+    // What was described above is what a directory of the older kind
+    // starts on: it is started here, so that the phone's services of that
+    // kind find one waiting when they are started.
+    match start_directories() {
+        Ok(()) => skyward_sys::kmsg("the directories the phone's services register with are running")?,
+        Err(e) => skyward_sys::kmsg(&format!("the directory for the phone's hardware services is not up: {e:#}"))?,
+    }
+    Ok(())
+}
+
+/// The description a recovery offers of the hardware services that will be
+/// asked for, and of the directory they are asked of. Each is named as the
+/// package it is in and the rest of its name, which is how a description
+/// holds the two.
+fn describe_hardware(wanted: &[String]) -> Result<String> {
+    let mut out = String::from("<manifest version=\"1.0\" type=\"framework\">\n");
+    for name in std::iter::once(HARDWARE_DIRECTORY).chain(wanted.iter().map(String::as_str)) {
+        let (package, rest) = name
+            .split_once('@')
+            .with_context(|| format!("{name} does not read as a hardware service's name"))?;
+        out.push_str("    <hal format=\"hidl\">\n");
+        out.push_str(&format!("        <name>{package}</name>\n"));
+        out.push_str("        <transport>hwbinder</transport>\n");
+        out.push_str(&format!("        <fqname>@{rest}</fqname>\n"));
+        out.push_str("    </hal>\n");
+    }
+    out.push_str("</manifest>\n");
+    Ok(out)
+}
+
+/// Open the bundle of libraries the phone's own partitions were built
+/// against and give the directory they are in. A phone whose partitions
+/// need no bundle has none to open.
+pub fn libraries() -> Result<Option<PathBuf>> {
+    let Some(version) = skyward_sys::prop(VENDOR_INTERFACE) else { return Ok(None) };
+    Ok(bundle(&format!("com.android.vndk.v{version}"))?.map(|at| at.join(BUNDLE_LIBS)))
+}
+
+/// Open the bundle of this name where it lies, and give where it is. A
+/// bundle the phone does not carry gives nothing; one already open is left
+/// as it is.
+fn bundle(name: &str) -> Result<Option<PathBuf>> {
+    let at = Path::new(BUNDLE_MOUNT).join(name);
+    if skyward_block::mount::is_mount_point(&at)? {
+        return Ok(Some(at));
+    }
+    let Some(file) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(format!("{name}.apex"))).find(|p| p.is_file()) else {
+        return Ok(None);
+    };
+    // The bundle is copied off the installed system first: its loop device
+    // holds whatever file it was made on open, and an install cannot take
+    // the installed system's partitions off while one of their files is
+    // held that way.
+    let copied = Path::new(BUNDLE_COPY).join(format!("{name}.apex"));
+    if !copied.is_file() {
+        fs::create_dir_all(BUNDLE_COPY).with_context(|| format!("make {BUNDLE_COPY}"))?;
+        fs::copy(&file, &copied).with_context(|| format!("copy {} to {}", file.display(), copied.display()))?;
+    }
+    let (offset, length) = image(&copied)?;
+    let device = skyward_block::loopdev::attach(&copied, offset, length)?;
+    fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
+    skyward_block::mount::mount_ro(&device, &at)?;
+    Ok(Some(at))
+}
+
+/// Where the filesystem lies inside a bundle.
+fn image(file: &Path) -> Result<(u64, u64)> {
+    let f = fs::File::open(file).with_context(|| format!("open {}", file.display()))?;
+    let mut bundle = zip::ZipArchive::new(f).with_context(|| format!("read what is in {}", file.display()))?;
+    let entry = bundle.by_name(BUNDLE_IMAGE).with_context(|| format!("{} holds no {BUNDLE_IMAGE}", file.display()))?;
+    if entry.compression() != zip::CompressionMethod::Stored {
+        anyhow::bail!("{} keeps its {BUNDLE_IMAGE} packed, which cannot be opened where it lies", file.display());
+    }
+    let start = entry.data_start().with_context(|| format!("{BUNDLE_IMAGE} in {} says where it is not", file.display()))?;
+    Ok((start, entry.size()))
+}
+
+/// The service directory running now, whichever name its program has.
+fn running_directory() -> Option<u32> {
+    directory_kinds()
+        .into_iter()
+        .flat_map(|(_, programs)| programs)
+        .find_map(|program| crate::services::running(&program))
+}
+
+/// The libraries the installed system's own programs are built against, in
+/// the order the phone's own init gives them.
+fn directory_libraries() -> Result<String> {
+    let mut dirs = vec!["/mnt/system_ext/lib64".to_string(), "/mnt/system/system/lib64".to_string()];
+    if let Some(dir) = libraries()? {
+        dirs.push(dir.display().to_string());
+    }
+    dirs.push("/system/lib64".to_string());
+    dirs.push("/vendor/lib64".to_string());
+    Ok(dirs.join(":"))
+}
+
+/// Start the directories where the recovery carries none: the phone's own
+/// programs register with them, and without one nothing that uses the
+/// phone's keys can come up.
+fn start_directories() -> Result<()> {
+    let mut hardware = false;
+    for (name, programs) in directory_kinds() {
+        let Some(program) = programs.iter().find(|p| Path::new(p.as_str()).is_file()).cloned() else { continue };
+        hardware |= name == HARDWARE_DIRECTORY_PROGRAM;
+        if crate::services::running(&program).is_some() {
+            continue;
+        }
+        let libs = directory_libraries_for(&program)?;
+        // The installed system's own directory is built from its own
+        // libbinder, which marks calls differently from the recovery's.
+        skyward_binder::parcel::speak_the_system_dialect();
+        if name == HARDWARE_DIRECTORY_PROGRAM {
+            // A run before this one, ended to start this one, leaves the
+            // property saying it was ready: the one about to start says so
+            // again once it takes registrations.
+            let _ = skyward_sys::set_prop(HARDWARE_DIRECTORY_READY, "false");
+        }
+        match std::process::Command::new(&program)
+            .env("LD_LIBRARY_PATH", &libs)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(_) => skyward_sys::kmsg(&format!("{program}: the service directory started"))?,
+            Err(e) => skyward_sys::kmsg(&format!("{program}: the service directory did not start: {e}"))?,
+        }
+    }
+    if hardware {
+        wait_for_hardware_directory();
+    }
+    let binder = skyward_binder::driver::Binder::open()?;
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        match skyward_binder::service::find(&binder, "android.os.IServiceManager") {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                ensure!(Instant::now() < until, "the service directory does not answer: {e:#}");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Wait until the directory for hardware services takes registrations, as
+/// the phone's init waits for it. A directory that never says so leaves
+/// the services of the older kind to end where they start, which the log
+/// then tells of rather than the boot being held up.
+fn wait_for_hardware_directory() {
+    let until = Instant::now() + Duration::from_secs(5);
+    let ready = loop {
+        if skyward_sys::prop(HARDWARE_DIRECTORY_READY).is_some_and(|value| value == "true") {
+            break true;
+        }
+        if Instant::now() >= until {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let said = match ready {
+        true => "the directory for the phone's hardware services takes registrations",
+        false => "the directory for the phone's hardware services does not say it takes registrations",
+    };
+    let _ = skyward_sys::kmsg(said);
+}
+
+/// Start the directory again after its descriptions changed: init runs no
+/// service of that name on every phone, so the one started here is ended
+/// and started again by hand.
+fn restart_directories() -> Result<()> {
+    for (_, programs) in directory_kinds() {
+        let Some(program) = programs.iter().find(|p| Path::new(p.as_str()).is_file()).cloned() else { continue };
+        let Some(pid) = crate::services::running(&program) else { continue };
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        let until = Instant::now() + Duration::from_secs(5);
+        while crate::services::running(&program).is_some() {
+            ensure!(Instant::now() < until, "{program}, pid {pid}, does not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    start_directories()
+}
+
+/// Tell the phone's service directory of the services in `wanted`, which
+/// the phone's own programs register and the recovery itself may serve.
+/// The directory turns away a hardware service the running system does
+/// not describe, and a recovery starts up describing only the few services
+/// of its own. The recovery writes one description of its own for them
+/// all: where a phone tells of a service differs from phone to phone, in a
+/// description of one program or in the one a whole partition shares, and
+/// the directory reads the whole of its description directory at once, so
+/// that one file it cannot make sense of leaves it describing nothing.
+pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
+    let into = Path::new(RECOVERY_DESCRIPTIONS);
+    fs::create_dir_all(into).with_context(|| format!("make {}", into.display()))?;
+    // Both directories read these as the users their init scripts name,
+    // and what the recovery makes under its own umask is root's alone: the
+    // folder and the description are given the modes the system's own have.
+    fs::set_permissions(into, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .with_context(|| format!("open {} to every user", into.display()))?;
+    let to = into.join(PHONE_DESCRIPTION);
+    // A service told of twice has the directory take none of what it
+    // reads, so what the descriptions the recovery ships with tell of
+    // already, as they do of the boot control on some phones, is left out.
+    let mut shipped = vec![PathBuf::from(RECOVERY_MANIFEST)];
+    for entry in fs::read_dir(into).with_context(|| format!("read {}", into.display()))? {
+        shipped.push(entry.with_context(|| format!("read {}", into.display()))?.path());
+    }
+    let mut told = Vec::new();
+    for path in shipped.iter().filter(|p| **p != to && p.extension().is_some_and(|e| e == "xml") && p.is_file()) {
+        let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let services = skyward_programs::description::read(&text).with_context(|| format!("read {}", path.display()))?;
+        told.extend(services.iter().map(skyward_programs::description::Described::name));
+    }
+    let untold: Vec<String> = wanted.iter().filter(|name| !told.contains(name)).cloned().collect();
+    fs::write(&to, skyward_programs::description::offering(&untold)?).with_context(|| format!("write {}", to.display()))?;
+    fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o644)).with_context(|| format!("let every user read {}", to.display()))?;
+    let rewritten = say_framework(into)?;
+    // The directory reads the descriptions once and keeps to them, so one
+    // that read them before these were written has to start again to see
+    // these. One an earlier run of the recovery service had start again
+    // knows them already, and is left with what has registered with it
+    // since.
+    start_directories()?;
+    let binder = skyward_binder::driver::Binder::open()?;
+    // The first it does not know described settles that it starts again.
+    let mut unknown = false;
+    for name in wanted {
+        if !skyward_binder::service::declared(&binder, name).with_context(|| format!("ask the service directory whether it knows {name} described"))? {
+            unknown = true;
+            break;
+        }
+    }
+    if unknown || rewritten > 0 {
+        // It comes back knowing nothing of what had registered with it,
+        // and nothing registers again by itself, so init starts each of
+        // those services again, as the installed system's init does
+        // whenever its directory restarts.
+        let registered = registered()?;
+        let was = running_directory();
+        if skyward_sys::prop("init.svc.servicemanager").is_some() {
+            skyward_sys::set_prop("ctl.restart", DIRECTORY_SERVICE).context("have the service directory start again")?;
+        } else {
+            restart_directories()?;
+        }
+        answering_again(was)?;
+        register_again(&registered)?;
+    }
+    Ok(())
+}
+
+/// What has registered with the service directory, each with the init
+/// service whose process serves it; the directory's own entry is left out.
+fn registered() -> Result<Vec<(String, String)>> {
+    let Some(directory) = running_directory() else { return Ok(Vec::new()) };
+    let binder = skyward_binder::driver::Binder::open()?;
+    let started = skyward_sys::props(SERVICE_PIDS);
+    let mut out = Vec::new();
+    for name in skyward_binder::service::names(&binder)? {
+        let Some(service) = skyward_binder::service::find(&binder, &name)? else { continue };
+        let pid = skyward_binder::service::pid(&service).with_context(|| format!("ask which process serves {name}"))?;
+        if pid == directory {
+            continue;
+        }
+        let (prop, _) = started
+            .iter()
+            .find(|(_, value)| value.parse() == Ok(pid))
+            .with_context(|| format!("{name} is served by process {pid}, which init does not run, so nothing would register it again"))?;
+        out.push((name, prop[SERVICE_PIDS.len()..].to_string()));
+    }
+    Ok(out)
+}
+
+/// Have init start again the services behind what had registered, and wait
+/// until each name is registered once more. A restart through init waits
+/// out the pause it keeps between two starts of a service, seconds after
+/// the service last started; stopping it and starting it does not.
+fn register_again(registered: &[(String, String)]) -> Result<()> {
+    let services: BTreeSet<&str> = registered.iter().map(|(_, service)| service.as_str()).collect();
+    for service in &services {
+        skyward_sys::set_prop("ctl.stop", service).with_context(|| format!("have init stop {service}"))?;
+    }
+    for service in &services {
+        skyward_sys::wait_prop(&format!("init.svc.{service}"), "stopped", STOP_TIMEOUT)?;
+        skyward_sys::set_prop("ctl.start", service).with_context(|| format!("have init start {service} again"))?;
+    }
+    let binder = skyward_binder::driver::Binder::open()?;
+    let until = Instant::now() + REGISTER_TIMEOUT;
+    for (name, service) in registered {
+        while skyward_binder::service::find(&binder, name)?.is_none() {
+            ensure!(Instant::now() < until, "{name} has not registered again since init started {service} again");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        skyward_sys::kmsg(&format!("{name} registered again from {service}"))?;
+    }
+    Ok(())
+}
+
+/// A description of what the running system offers, rather than of what
+/// the phone's own partitions carry. A recovery publishes a description
+/// into the place both readers take as the framework's, and the newer of
+/// the two readers drops the whole set over one description that says it
+/// is the phone's.
+fn as_framework(text: &str) -> String {
+    text.replace("type=\"device\"", "type=\"framework\"").replace("type='device'", "type='framework'")
+}
+
+/// Say the same of the descriptions already there, which a recovery ships
+/// with, and give how many had to be rewritten.
+fn say_framework(dir: &Path) -> Result<usize> {
+    let mut rewritten = 0;
+    for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+        let path = entry.with_context(|| format!("read {}", dir.display()))?.path();
+        if path.extension().is_none_or(|e| e != "xml") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let said = as_framework(&text);
+        if said != text {
+            fs::write(&path, said).with_context(|| format!("rewrite {}", path.display()))?;
+            rewritten += 1;
+        }
+    }
+    Ok(rewritten)
+}
+
+/// Wait until the service directory is a new process and takes calls
+/// again. init is only asked to restart it, so for a moment the one that
+/// has not read the new descriptions is still the one answering.
+fn answering_again(was: Option<u32>) -> Result<()> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let now = running_directory();
+        // Looking the directory up in itself answers nothing, and that it
+        // answers at all is the whole question.
+        if now.is_some() && now != was && crate::services::reachable() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= until {
+            anyhow::bail!("the service directory did not come back");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+/// Copy the libraries the phone's own programs link against that only its
+/// system carries into the folder a recovery's programs load from. Without
+/// them the phone's hardware services end as soon as they start, keymint's
+/// among them, and the data partition stays closed.
+pub fn provide_system_libraries() -> Result<usize> {
+    const LIBRARIES: [&str; 2] = ["libvndksupport.so", "libdl_android.so"];
+    let dirs = [Path::new("/mnt/system/system/lib64"), Path::new("/mnt/system/system/lib64/bootstrap")];
+    let into = Path::new("/system/lib64");
+    let mut copied = 0;
+    for name in LIBRARIES {
+        let to = into.join(name);
+        if to.exists() {
+            continue;
+        }
+        let Some(from) = dirs.iter().map(|d| d.join(name)).find(|p| p.is_file()) else { continue };
+        let part = to.with_extension("so.part");
+        fs::copy(&from, &part).with_context(|| format!("copy {} to {}", from.display(), part.display()))?;
+        fs::rename(&part, &to).with_context(|| format!("put {} in place", to.display()))?;
+        copied += 1;
+    }
+    Ok(copied)
+}
