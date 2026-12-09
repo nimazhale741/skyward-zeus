@@ -80,6 +80,9 @@ struct Panel {
     raw: (i32, i32),
     /// The pages take the panel's long side; a finger is turned with them.
     landscape: bool,
+    /// The pages lie across the panel's long side with the phone turned the
+    /// other way, its top toward the right; a finger is turned with them.
+    flipped: bool,
     moved: bool,
     /// The kernel dropped events that were not read in time; what arrives
     /// up to the next report is incomplete.
@@ -87,7 +90,7 @@ struct Panel {
 }
 
 impl Panel {
-    fn new(path: PathBuf, dev: RawDevice, landscape: bool) -> Result<Self> {
+    fn new(path: PathBuf, dev: RawDevice, landscape: bool, flipped: bool) -> Result<Self> {
         let mut x_range = None;
         let mut y_range = None;
         let mut slots = 1;
@@ -111,7 +114,7 @@ impl Panel {
         }
         set_nonblocking(dev.as_raw_fd()).context("make touch non-blocking")?;
         let mut panel =
-            Panel { dev, path, x_range, y_range, slots, slot: 0, down: false, was_down: false, raw: (0, 0), landscape, moved: false, dropped: false };
+            Panel { dev, path, x_range, y_range, slots, slot: 0, down: false, was_down: false, raw: (0, 0), landscape, flipped, moved: false, dropped: false };
         // The kernel drops a position equal to the one a slot already holds,
         // so a touch landing where the last one lifted carries no position;
         // start from what the panel holds now.
@@ -153,7 +156,13 @@ impl Panel {
                     let py = (self.raw.1 - self.y_range.0) as f32 / span(self.y_range);
                     // A phone held sideways: the panel's columns run down
                     // the pages and its rows across them, the other way.
-                    let (x, y) = if self.landscape { (py * w, (1.0 - px) * h) } else { (px * w, py * h) };
+                    let (x, y) = if self.landscape && self.flipped {
+                        ((1.0 - py) * w, px * h)
+                    } else if self.landscape {
+                        (py * w, (1.0 - px) * h)
+                    } else {
+                        (px * w, py * h)
+                    };
                     match (self.was_down, self.down) {
                         (false, true) => out.push(Event::Touch(Touch::Down(x, y), at)),
                         (true, true) if self.moved => out.push(Event::Touch(Touch::Move(x, y), at)),
@@ -196,6 +205,9 @@ pub struct Inputs {
     touch_writes: Vec<Write>,
     /// Whether the panel's long side is the pages' width.
     landscape: bool,
+    /// Whether the pages lie across the long side with the phone's top
+    /// toward the right, rather than toward the left.
+    flipped: bool,
     w: f32,
     h: f32,
 }
@@ -223,6 +235,7 @@ impl Inputs {
             seen: HashSet::new(),
             touch_writes,
             landscape,
+            flipped: false,
             w: w as f32,
             h: h as f32,
         };
@@ -234,12 +247,14 @@ impl Inputs {
     }
 
     /// Lay the pages out the other way: touches are turned with them.
-    pub fn set_landscape(&mut self, w: u32, h: u32, landscape: bool) {
+    pub fn set_landscape(&mut self, w: u32, h: u32, landscape: bool, flipped: bool) {
         self.w = w as f32;
         self.h = h as f32;
         self.landscape = landscape;
+        self.flipped = flipped;
         if let Some(panel) = &mut self.panel {
             panel.landscape = landscape;
+            panel.flipped = flipped;
         }
     }
 
@@ -260,7 +275,7 @@ impl Inputs {
             eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
             if direct && mt && self.panel.is_none() {
                 self.wakeful.add(dev.as_raw_fd())?;
-                self.panel = Some(Panel::new(path, dev, self.landscape)?);
+                self.panel = Some(Panel::new(path, dev, self.landscape, self.flipped)?);
                 for w in &self.touch_writes {
                     // A build that keeps no such file, or keeps it somewhere
                     // else, still has a panel to drive: what the phone does

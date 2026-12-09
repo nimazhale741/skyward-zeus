@@ -17,7 +17,15 @@ impl App {
     }
 
     pub(super) fn push(&mut self, screen: Screen) {
-        self.stack.push((screen, 0.0, Focus::Unset));
+        // Where the page over the main one is there only to fill the pane
+        // beside the list, the page opened takes its place, so that it does
+        // not lie under it to be gone back through once the panel is upright.
+        if self.pane_page && self.top().0 == Screen::About {
+            self.pane_page = false;
+            *self.top_mut() = (screen, 0.0, Focus::Unset);
+        } else {
+            self.stack.push((screen, 0.0, Focus::Unset));
+        }
         self.settle_page();
         self.refresh();
     }

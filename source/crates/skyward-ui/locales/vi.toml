@@ -617,8 +617,7 @@ both_slots = "Phiên bản mới được ghi vào phân vùng recovery của kh
 reboot_to_use = "Sau khi cập nhật, hãy khởi động lại vào recovery để dùng phiên bản mới."
 
 [settings]
-auto_landscape = "Automatic landscape"
-auto_landscape_note = "Takes effect after recovery restarts"
+auto_landscape = "Automatic rotation"
 remember_password = "Remember the decrypt password"
 remember_password_note = "When on, the credential that opens the data partition is kept sealed and tried at the next start; turning it off deletes it."
 double_tap = "Light the screen on a double tap"

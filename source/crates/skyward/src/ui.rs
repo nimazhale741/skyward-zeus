@@ -50,6 +50,7 @@ use skyward_vab::{Merge, Standing};
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io::Write;
+use std::process::{Command, Stdio};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -407,17 +408,167 @@ fn export_logs(recovery: bool, kernel: bool, into: &Path, zone: &TimeZone) -> Re
 /// `storage` says, and otherwise into the recovery's own memory until it
 /// opens. Each is made as the system makes what it saves there.
 /// Turn the pages laid out across the panel's long side into the panel's
-/// own upright frame: a quarter turn clockwise, pixel for pixel.
-fn turn_into(src: &Canvas, dst: &mut Canvas) {
+/// own upright frame: a quarter turn, pixel for pixel. With the phone's top
+/// toward the left the turn is clockwise; toward the right, the other way.
+fn turn_into(src: &Canvas, dst: &mut Canvas, flipped: bool) {
     debug_assert_eq!((dst.w, dst.h), (src.h, src.w));
     let (sw, dw) = (src.w as usize, dst.w as usize);
     for y in 0..src.h as usize {
         for x in 0..src.w as usize {
             let at = (y * sw + x) * 4;
-            let dx = src.h as usize - 1 - y;
-            let dy = x;
+            let (dx, dy) = if flipped { (y, src.w as usize - 1 - x) } else { (src.h as usize - 1 - y, x) };
             let to = (dy * dw + dx) * 4;
             dst.data[to..to + 4].copy_from_slice(&src.data[at..at + 4]);
+        }
+    }
+}
+
+/// Where the helper reading the accelerometer says which way the phone is
+/// held: `p` upright, `l` sideways with its top toward the left, `r` toward
+/// the right.
+const HOLD_FILE: &str = "/tmp/skyward-orientation";
+/// The helper that brings the sensors up and writes `HOLD_FILE`.
+const HOLD_HELPER: &str = "/system/bin/skyward-orient";
+/// The helper and the sensor services it starts load their libraries from
+/// the vendor partition and the vendor NDK first.
+const HOLD_LIBRARIES: &str = "/vendor/lib64:/apex/com.android.vndk.v31/lib64:/system/lib64";
+/// How often the way the phone is held is read.
+const HOLD_POLL: Duration = Duration::from_millis(100);
+
+/// What the helper last said about the way the phone is held; none where it
+/// said nothing, or has not said again for some seconds, as it does each
+/// second while it runs.
+fn hold_said() -> Option<u8> {
+    let path = Path::new(HOLD_FILE);
+    let age = fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()?;
+    if age > Duration::from_secs(4) {
+        return None;
+    }
+    let said = *fs::read(path).ok()?.first()?;
+    matches!(said, b'p' | b'l' | b'r').then_some(said)
+}
+
+/// How long the pages take to turn from one way of lying to another.
+const TURNING: Duration = Duration::from_millis(400);
+
+/// The pages on their way from one way of lying to another: the frame as it
+/// last lay turns away as a phone turned does, and the pages as they now lie
+/// turn into place over it.
+struct Turning {
+    /// The frame as the panel last scanned it.
+    frame: Vec<u8>,
+    /// What the panel is given on the way.
+    canvas: Canvas,
+    /// Whether the pages as they now lie are drawn, which is done before the
+    /// first frame of the way while the panel still shows the frame as they
+    /// lay, so that the drawing costs no frame of the way.
+    drawn: bool,
+    /// How far round the pages turn, clockwise in degrees.
+    angle: f32,
+    /// The frames the panel has been given on the way.
+    frames: u32,
+    at: Instant,
+}
+
+/// The way the pages lie, as how far their tops are turned clockwise from
+/// the panel's top.
+fn laying(laid: (bool, bool)) -> f32 {
+    match laid {
+        (false, _) => 0.0,
+        (true, false) => 90.0,
+        (true, true) => -90.0,
+    }
+}
+
+/// The light of `image`, a whole frame, where the point `u`, `v` of the panel
+/// lies over it; none where it lies off it.
+#[inline]
+fn light_at(image: &[u8], w: usize, h: usize, u: f32, v: f32) -> [f32; 3] {
+    let (iu, iv) = (u.floor() as i32, v.floor() as i32);
+    if iu < -1 || iv < -1 || iu >= w as i32 || iv >= h as i32 {
+        return [0.0; 3];
+    }
+    let (fu, fv) = (u - iu as f32, v - iv as f32);
+    // The four points about the one asked for, and how much each counts.
+    let taps = [
+        (0, 0, (1.0 - fu) * (1.0 - fv)),
+        (1, 0, fu * (1.0 - fv)),
+        (0, 1, (1.0 - fu) * fv),
+        (1, 1, fu * fv),
+    ];
+    let mut light = [0.0f32; 3];
+    for (ox, oy, share) in taps {
+        let (x, y) = (iu + ox, iv + oy);
+        if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+            continue;
+        }
+        let at = (y as usize * w + x as usize) * 4;
+        for i in 0..3 {
+            light[i] += image[at + i] as f32 * share;
+        }
+    }
+    light
+}
+
+/// Draw the pages on their way from lying as `frame` shows to lying as
+/// `pages` does, `gone` of the way: `frame` is turned clockwise by that much
+/// of `angle` and `pages` by what is left of it, each about the middle of
+/// the panel, and `frame` has `1 - share` of the light and `pages` `share`.
+/// Drawn at every other pixel and doubled, which the panel scans at this
+/// pace only for the part of a second the way takes.
+fn turn_over(frame: &[u8], pages: &[u8], out: &mut Canvas, angle: f32, gone: f32, share: f32) {
+    let (w, h) = (out.w as usize, out.h as usize);
+    debug_assert_eq!(out.data.len(), w * h * 4);
+    debug_assert_eq!(frame.len(), w * h * 4);
+    debug_assert_eq!(pages.len(), w * h * 4);
+    let (cx, cy) = (out.w as f32 * 0.5, out.h as f32 * 0.5);
+    let away = angle.to_radians() * gone;
+    let (c0, s0) = (away.cos(), away.sin());
+    let back = angle.to_radians() * (1.0 - gone);
+    let (c1, s1) = (back.cos(), back.sin());
+    for (pair, y) in out.data.chunks_exact_mut(w * 8).zip(0..h / 2) {
+        let dy = (2 * y + 1) as f32 + 0.5 - cy;
+        // Where the row starts in each frame, and how a pixel steps on.
+        let (mut u0, mut v0) = (s0 * dy - c0 * (cx - 1.5) + cx, c0 * dy + s0 * (cx - 1.5) + cy);
+        let (mut u1, mut v1) = (s1 * dy - c1 * (cx - 1.5) + cx, c1 * dy + s1 * (cx - 1.5) + cy);
+        for x in 0..w / 2 {
+            let old = light_at(frame, w, h, u0, v0);
+            let new = light_at(pages, w, h, u1, v1);
+            let mut px = [255u8; 4];
+            for i in 0..3 {
+                let light = old[i] * (1.0 - share) + new[i] * share;
+                px[i] = if light > 255.0 { 255 } else { light as u8 };
+            }
+            for row in [0, w * 4] {
+                let at = row + x * 8;
+                pair[at..at + 4].copy_from_slice(&px);
+                pair[at + 4..at + 8].copy_from_slice(&px);
+            }
+            u0 += 2.0 * c0;
+            v0 -= 2.0 * s0;
+            u1 += 2.0 * c1;
+            v1 -= 2.0 * s1;
+        }
+    }
+}
+
+/// Start the helper that reads the accelerometer; one already at work ends
+/// at once on its own, and one that cannot be started leaves the pages upright.
+fn start_hold_helper() -> bool {
+    let started = Command::new(HOLD_HELPER)
+        .env("LD_LIBRARY_PATH", HOLD_LIBRARIES)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match started {
+        Ok(_) => {
+            eprintln!("the helper that reads the accelerometer started");
+            true
+        }
+        Err(e) => {
+            eprintln!("the helper that reads the accelerometer did not start: {e}");
+            false
         }
     }
 }
@@ -1302,6 +1453,16 @@ struct Pages<'a> {
     /// The pages laid out across the panel's long side, turned into
     /// `screen` before it is shown; none on a panel held upright.
     turned: Option<Canvas>,
+    /// Whether the pages across the long side are for a phone turned with
+    /// its top toward the right, rather than toward the left.
+    turned_flipped: bool,
+    /// The pages turning from one way of lying to another where the panel
+    /// shows them; none once they lie as laid out.
+    turning: Option<Turning>,
+    /// Whether the helper reading the accelerometer was started, so that the
+    /// pages follow the way the phone is held.
+    hold_helper: bool,
+    hold_at: Instant,
     inputs: Inputs,
     started: Instant,
     /// Whether the wait for a touch panel to come up is over.
@@ -1440,7 +1601,19 @@ impl<'a> Pages<'a> {
         // before the panel is set up: sideways across its long side, or
         // upright as the panel scans it.
         let kept = settings::read()?;
-        let landscape = kept.settings().is_some_and(|settings| settings.auto_landscape);
+        let follows = kept.settings().is_some_and(|settings| settings.auto_landscape);
+        // The helper that reads the accelerometer needs about half a minute
+        // to bring the sensors up, and is started before the panel is. Until
+        // it has said which way the phone is held, and always where it could
+        // not be started, the pages lie upright, as the panel scans them.
+        let hold_helper = follows && start_hold_helper();
+        let mut landscape = false;
+        // The helper of an earlier run may be saying already which way the
+        // phone is held.
+        let flipped = hold_said() == Some(b'r');
+        if flipped {
+            landscape = true;
+        }
         let mut surface = KmsSurface::open("/dev/dri/card0")?;
         let (panel_w, panel_h) = surface.size();
         let (w, h) = if landscape { (panel_h, panel_w) } else { (panel_w, panel_h) };
@@ -1456,7 +1629,8 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, landscape, cfg.touch.writes.clone())?;
+        let mut inputs = Inputs::open(w, h, landscape, cfg.touch.writes.clone())?;
+        inputs.set_landscape(w, h, landscape, flipped);
         let started = Instant::now();
         let control = Control::open()?;
         let haptics = cfg.haptics.as_ref().map(Haptics::open).transpose()?;
@@ -1597,6 +1771,10 @@ impl<'a> Pages<'a> {
             surface,
             screen,
             turned,
+            turned_flipped: landscape && flipped,
+            turning: None,
+            hold_helper,
+            hold_at: Instant::now(),
             inputs,
             started,
             touch_known: false,
@@ -1814,6 +1992,7 @@ impl<'a> Pages<'a> {
             }
         }
         self.tick(now)?;
+        self.follow_hold()?;
         self.take_readings(now)?;
         // In fastboot the page follows fastbootd and the cable each second.
         if self.fastboot && self.port_at.elapsed().as_secs() >= 1 {
@@ -1900,6 +2079,117 @@ impl<'a> Pages<'a> {
         Ok(())
     }
 
+    /// Work under way that the pages must not be laid out another way while
+    /// it runs.
+    fn under_work(&self) -> bool {
+        self.installer.is_some()
+            || self.root_worker.is_some()
+            || self.magisk_worker.is_some()
+            || self.folkpatch_worker.is_some()
+            || self.folkpatch_downloader.is_some()
+            || self.eraser.is_some()
+    }
+
+    /// The way the pages lie with the switch as it stands: upright with it
+    /// off; with it on, the way the phone is held where the helper has said,
+    /// and until then, and whenever it is not at work, upright. Gives whether
+    /// the pages lie across the long side, and whether for a phone turned the
+    /// other way, its top toward the right.
+    fn wanted_hold(&self) -> (bool, bool) {
+        match hold_said() {
+            Some(b'r') => (true, true),
+            Some(b'l') => (true, false),
+            _ => (false, false),
+        }
+    }
+
+    /// Lay the pages out upright or across the panel's long side, the
+    /// touchscreen's touches with them, without starting the recovery again.
+    fn lay(&mut self, landscape: bool, flipped: bool) {
+        let (panel_w, panel_h) = self.surface.size();
+        let (w, h) = if landscape { (panel_h, panel_w) } else { (panel_w, panel_h) };
+        self.turned = landscape.then(|| Canvas::new(w, h));
+        self.turned_flipped = landscape && flipped;
+        self.inputs.set_landscape(w, h, landscape, flipped);
+        self.app.turn(w, h);
+    }
+
+    /// Lay the pages out upright or across the panel's long side, the
+    /// touchscreen's touches with them, without starting the recovery again.
+    /// Where the panel shows them, they turn from the way they lay.
+    fn relay(&mut self, landscape: bool, flipped: bool) {
+        if self.surface.is_on() && self.backlight.level != 0 {
+            let (panel_w, panel_h) = self.surface.size();
+            // A turn under way ends where it has got to: the frame as the
+            // panel scans it then is neither way's, so the pages as they lay
+            // before it are what turns away.
+            let angle = laying((landscape, flipped)) - laying((self.turned.is_some(), self.turned_flipped));
+            self.turning = Some(Turning { frame: self.screen.data.clone(), canvas: Canvas::new(panel_w, panel_h), drawn: false, angle, frames: 0, at: Instant::now() });
+        }
+        self.lay(landscape, flipped);
+    }
+
+    /// Put the next frame of the pages turning on the panel; gives whether
+    /// the turn goes on. The frame as the pages last lay turns away and
+    /// gives its light to the pages as they now lie as they turn into place.
+    fn turn_step(&mut self, now: u64) -> Result<bool> {
+        if self.turning.as_ref().is_some_and(|t| !t.drawn) {
+            self.compose_frame(now);
+            let Some(t) = self.turning.as_mut() else { return Ok(false) };
+            t.drawn = true;
+            t.at = Instant::now();
+        }
+        let Some(t) = self.turning.as_mut() else { return Ok(false) };
+        let gone = t.at.elapsed().as_secs_f32() / TURNING.as_secs_f32();
+        if gone >= 1.0 {
+            let frames = t.frames;
+            self.turning = None;
+            skyward_sys::kmsg(&format!("the pages turned in {frames} frames"))?;
+            return Ok(false);
+        }
+        // Slower at both ends than in the middle. The frame as the pages lay
+        // gives way to them over the middle of the way, so that at no time
+        // is less than all of the light shown.
+        let e = |t: f32| t * t * (3.0 - 2.0 * t);
+        let share = e(((gone - 0.2) / 0.6).clamp(0.0, 1.0));
+        turn_over(&t.frame, &self.screen.data, &mut t.canvas, t.angle, e(gone), share);
+        self.surface.present(&t.canvas)?;
+        self.turning.as_mut().expect("the pages are turning").frames += 1;
+        Ok(true)
+    }
+
+    /// Draw the page as it stands into the frame the panel scans.
+    fn compose_frame(&mut self, now: u64) {
+        if let Some(turned) = &mut self.turned {
+            self.app.compose(turned, &self.fonts, &self.info, &self.shown_clock, now);
+            turn_into(turned, &mut self.screen, self.turned_flipped);
+        } else {
+            self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
+        }
+    }
+
+    /// With the switch on and the helper at work, the pages take the way the
+    /// phone is held as the helper comes to say it; under work they wait.
+    fn follow_hold(&mut self) -> Result<()> {
+        if !self.hold_helper || self.hold_at.elapsed() < HOLD_POLL {
+            return Ok(());
+        }
+        self.hold_at = Instant::now();
+        let (landscape, flipped) = self.wanted_hold();
+        if landscape == self.turned.is_some() && flipped == self.turned_flipped {
+            return Ok(());
+        }
+        if self.under_work() {
+            return Ok(());
+        }
+        self.relay(landscape, flipped);
+        skyward_sys::kmsg(&format!("the pages follow the way the phone is held: {}", match hold_said() {
+            Some(b'p') => "upright",
+            Some(b'r') => "across the panel's long side, its top toward the right",
+            _ => "across the panel's long side",
+        }))
+    }
+
     /// The motor's ticks of the screen going off.
     fn ticks(&mut self) -> Result<()> {
         if let Some(h) = &mut self.haptics
@@ -1964,15 +2254,15 @@ impl<'a> Pages<'a> {
         let panel = self.app.panel(now);
         let mut shown = false;
         if panel.is_some() {
-            // A display turned off comes on again with a frame drawn for it.
-            if self.app.take_dirty() || !self.surface.is_on() {
+            // A display turned off comes on again with a frame drawn for it,
+            // and the pages that have turned lie as they were laid out.
+            let was_turning = self.turning.is_some();
+            if was_turning {
+                shown |= self.turn_step(now)?;
+            }
+            if self.turning.is_none() && (was_turning || self.app.take_dirty() || !self.surface.is_on()) {
                 let t0 = Instant::now();
-                if let Some(turned) = &mut self.turned {
-                    self.app.compose(turned, &self.fonts, &self.info, &self.shown_clock, now);
-                    turn_into(turned, &mut self.screen);
-                } else {
-                    self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
-                }
+                self.compose_frame(now);
                 self.surface.present(&self.screen)?;
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
@@ -1982,6 +2272,7 @@ impl<'a> Pages<'a> {
             }
             self.blanked = false;
         } else if !self.blanked {
+            self.turning = None;
             // Black out the panel's frame memory before the backlight goes
             // to 0 and the display off, so an OLED that floors the backlight
             // above zero rather than cutting it shows nothing as it goes off.
@@ -2035,7 +2326,7 @@ impl<'a> Pages<'a> {
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
         // A resting panel turns off once its rest is over.
         let rest_left = self.rested_at.map(|at| REST.saturating_sub(at.elapsed()).as_millis() as i32);
-        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
+        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).chain(self.turning.is_some().then_some(0)).chain(self.hold_helper.then_some(HOLD_POLL.as_millis() as i32)).min().map_or(1000, |t| t.clamp(floor, 1000)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
         if let Some(i) = &self.installer {
@@ -3263,24 +3554,14 @@ impl Pages<'_> {
             Effect::RestartForLandscape => {
                 // The pages cannot be laid out the other way under a job
                 // that is writing boot: turn them only when nothing is.
-                if self.installer.is_some()
-                    || self.root_worker.is_some()
-                    || self.magisk_worker.is_some()
-                    || self.folkpatch_worker.is_some()
-                    || self.folkpatch_downloader.is_some()
-                    || self.eraser.is_some()
-                {
+                if self.under_work() {
                     self.app.report("a job is running; finish it before turning the pages", now);
                     return Ok(Vec::new());
                 }
-                let landscape = self.app.state.auto_landscape;
+                let (landscape, flipped) = self.wanted_hold();
                 let settings = skyward_ui::settings::Settings::of(&self.app.state);
                 settings::write(&settings)?;
-                let (panel_w, panel_h) = self.surface.size();
-                let (w, h) = if landscape { (panel_h, panel_w) } else { (panel_w, panel_h) };
-                self.turned = landscape.then(|| Canvas::new(w, h));
-                self.inputs.set_landscape(w, h, landscape);
-                self.app.turn(w, h);
+                self.relay(landscape, flipped);
                 return Ok(Vec::new());
             }
             Effect::Sideload => {

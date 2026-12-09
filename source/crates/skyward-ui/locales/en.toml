@@ -700,8 +700,7 @@ both_slots = "The new version goes into the recovery partition of the slot that 
 reboot_to_use = "Once updated, reboot to recovery to use the new version."
 
 [settings]
-auto_landscape = "Automatic landscape"
-auto_landscape_note = "Takes effect after recovery restarts"
+auto_landscape = "Automatic rotation"
 remember_password = "Remember the decrypt password"
 remember_password_note = "When on, the credential that opens the data partition is kept sealed and tried at the next start; turning it off deletes it."
 double_tap = "Light the screen on a double tap"

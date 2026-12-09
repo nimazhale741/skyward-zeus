@@ -6,6 +6,7 @@
 > 全部文档（永久保留，不要删除/替换）：[docs/README.md](docs/README.md)。
 > 想修 WLAN 11 秒？看 [docs/vendor_boot补丁教程.md](docs/vendor_boot补丁教程.md)。
 > 想自己编译？看 [docs/源码补丁教程.md](docs/源码补丁教程.md)。
+> 想改自动旋转或做带它的镜像？看 [docs/自动旋转说明.md](docs/自动旋转说明.md)。
 
 ## 现在是什么
 
@@ -19,7 +20,7 @@
 ## 0.5.2.1 改了什么
 
 - **宽屏侧边栏**：横屏宽屏时左侧 Home 菜单、右侧详情；Root 管理/AVB/FolkPatch 都已接入。
-- **自动横屏**：设置 → 息屏时间下方，点击立即重排，不再重启 recovery。
+- **自动旋转**：设置 → 息屏时间下方，打开后界面跟随握持方向（竖屏、顶端朝左、顶端朝右），带转动动画，切换时立即生效。进入 recovery 约 15 秒后开始生效。详见 [docs/自动旋转说明.md](docs/自动旋转说明.md)。
 - **页面高度**：高级页六行完整；长页恢复底部回弹。
 - **完整源码**：仓库 [`source/`](https://github.com/nimazhale741/skyward-zeus/tree/main/source)。
 

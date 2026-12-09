@@ -621,6 +621,29 @@ mod tests {
     }
 
     #[test]
+    fn upright_again_shows_the_page_that_was_open() {
+        let mut app = App::new(Screen::Home, 1440, 3200, 2.0);
+        assert!(!app.split_active());
+        // On its side the home page has the about page beside it, to fill the pane.
+        app.turn(3200, 1440);
+        assert!(app.split_active());
+        assert_eq!(app.screen(), Screen::About);
+        // Upright again, that page is gone and the home page is the one shown.
+        app.turn(1440, 3200);
+        assert!(!app.split_active());
+        assert_eq!(app.screen(), Screen::Home);
+        // A page opened on the wide panel takes the place of that page, and
+        // stays the one shown upright, with the home page under it alone.
+        app.turn(3200, 1440);
+        app.open(Screen::Settings);
+        assert_eq!(app.screen(), Screen::Settings);
+        app.turn(1440, 3200);
+        assert_eq!(app.screen(), Screen::Settings);
+        assert_eq!(app.stack.len(), 2);
+        assert_eq!(app.stack[0].0, Screen::Home);
+    }
+
+    #[test]
     fn tapping_sidebar_switches_detail_pane_and_nests_with_back() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, TW, TH, TPPD);

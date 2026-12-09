@@ -627,8 +627,7 @@ both_slots = "Нова версія записується в розділ recov
 reboot_to_use = "Після оновлення перезапустіть телефон у режим відновлення, щоб користуватися новою версією."
 
 [settings]
-auto_landscape = "Automatic landscape"
-auto_landscape_note = "Takes effect after recovery restarts"
+auto_landscape = "Automatic rotation"
 remember_password = "Remember the decrypt password"
 remember_password_note = "When on, the credential that opens the data partition is kept sealed and tried at the next start; turning it off deletes it."
 double_tap = "Light the screen on a double tap"

@@ -1281,6 +1281,10 @@ pub struct App {
     /// The pages open, the one shown last: each with how far it is
     /// scrolled and where the keys are on it.
     stack: Vec<(Screen, f32, Focus)>,
+    /// Whether the page over the main one was put there only to fill the
+    /// pane beside the list on a wide panel, where the main page alone leaves
+    /// that pane empty; it is taken away once the panel is upright again.
+    pane_page: bool,
     frame: Option<Frame>,
     /// The controls of the page drawn, in the order the keys go through
     /// them.
@@ -1495,6 +1499,7 @@ impl App {
             stale: Vec::new(),
             cols: 0,
             backdrop: None,
+            pane_page: split.is_some() && start == Screen::Home,
             split,
             corners: 0.0,
             dirty: true,
@@ -1614,19 +1619,33 @@ impl App {
         let screen = self.screen();
         self.w = w;
         self.h = h;
-        self.split = crate::theme::is_split(w, h, self.px_per_dp).then(|| split::Split::new(w, h, self.px_per_dp));
+        let wide = crate::theme::is_split(w, h, self.px_per_dp);
+        // Going back upright, the page put over the main one only to fill
+        // the pane beside the list is taken away: left there, it is what the
+        // panel shows in place of the page that was open.
+        if !wide && self.pane_page {
+            self.pane_page = false;
+            if self.top().0 == Screen::About {
+                self.stack.pop();
+            }
+        }
+        self.split = wide.then(|| split::Split::new(w, h, self.px_per_dp));
+        // The pages open stay open: going back upright must not leave a
+        // detail page with no Home under it, which is how the way back to
+        // the main page was lost.
         if self.split.is_some() {
-            self.stack = if screen == Screen::Home {
-                vec![(Screen::Home, 0.0, Focus::Unset), (Screen::About, 0.0, Focus::Unset)]
-            } else {
-                vec![(Screen::Home, 0.0, Focus::Unset), (screen, 0.0, Focus::Unset)]
-            };
+            if self.stack.first().is_none_or(|&(s, _, _)| s != Screen::Home) {
+                self.stack.insert(0, (Screen::Home, 0.0, Focus::Unset));
+            }
+            if self.stack.len() == 1 {
+                self.stack.push((Screen::About, 0.0, Focus::Unset));
+                self.pane_page = true;
+            }
             if let Some(sp) = &mut self.split {
                 sp.key_pane = Pane::Detail;
             }
-        } else {
-            self.stack = vec![(screen, 0.0, Focus::Unset)];
         }
+        let _ = screen;
         self.reset_split_caches();
         self.settle_page();
         self.refresh();
