@@ -628,6 +628,7 @@ reboot_to_use = "Po aktualizacji zrestartuj do recovery, aby korzystać z nowej 
 
 [settings]
 auto_landscape = "Automatic rotation"
+auto_brightness = "Automatyczna jasność"
 remember_password = "Remember the decrypt password"
 remember_password_note = "When on, the credential that opens the data partition is kept sealed and tried at the next start; turning it off deletes it."
 double_tap = "Light the screen on a double tap"

@@ -44,6 +44,8 @@ pub struct Settings {
     pub screen_off: u64,
     /// Lay the pages out across the panel's long side.
     pub auto_landscape: bool,
+    /// Set the panel's brightness from the light around the phone.
+    pub auto_brightness: bool,
     /// The clock keeps the time zone the installed system is set to.
     pub follow_system_time_zone: bool,
     /// The time zone chosen on its pages, by its name in the tz database.
@@ -144,6 +146,7 @@ impl Settings {
             brightness: state.brightness,
             screen_off: SCREEN_OFF[state.screen_off].map_or(0, |ms| ms / 1000),
             auto_landscape: state.auto_landscape,
+            auto_brightness: state.auto_brightness,
             follow_system_time_zone: state.follow_system_zone,
             time_zone: TIME_ZONES[state.time_zone].tz.to_string(),
             system_time_zone: state.system_zone.as_ref().map(|zone| zone.name.clone()),
@@ -206,6 +209,7 @@ impl Settings {
             state.screen_off = at;
         }
         state.auto_landscape = self.auto_landscape;
+        state.auto_brightness = self.auto_brightness;
         state.follow_system_zone = self.follow_system_time_zone;
         if let Some(at) = TIME_ZONES.iter().position(|zone| zone.tz == self.time_zone) {
             state.time_zone = at;

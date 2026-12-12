@@ -448,6 +448,29 @@ fn hold_said() -> Option<u8> {
     matches!(said, b'p' | b'l' | b'r').then_some(said)
 }
 
+/// Where the helper says how much light there is around the phone, in lux,
+/// as a decimal number; it is written again each second while the helper
+/// runs, as `HOLD_FILE` is.
+const LIGHT_FILE: &str = "/tmp/skyward-light";
+
+/// What the helper last said about the light; none where it said nothing,
+/// or has not said again for some seconds.
+fn light_said() -> Option<f32> {
+    let path = Path::new(LIGHT_FILE);
+    let age = fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()?;
+    if age > Duration::from_secs(4) {
+        return None;
+    }
+    let lux = fs::read_to_string(path).ok()?.trim().parse::<f32>().ok()?;
+    (lux.is_finite() && lux >= 0.0).then_some(lux)
+}
+
+/// How far the light's brightness must be from the one the panel is given
+/// for the panel to change, and how long it must stay so: a hand passing
+/// over the sensor changes nothing.
+const LIGHT_STEP: f32 = 0.04;
+const LIGHT_STAND: Duration = Duration::from_secs(1);
+
 /// How long the pages take to turn from one way of lying to another.
 const TURNING: Duration = Duration::from_millis(400);
 
@@ -1459,9 +1482,19 @@ struct Pages<'a> {
     /// The pages turning from one way of lying to another where the panel
     /// shows them; none once they lie as laid out.
     turning: Option<Turning>,
-    /// Whether the helper reading the accelerometer was started, so that the
-    /// pages follow the way the phone is held.
+    /// Whether the helper reading the sensors was started, so that what it
+    /// says is read.
     hold_helper: bool,
+    /// Whether starting the helper was tried, so that it is not tried again
+    /// at every turn of the loop when it cannot be started.
+    hold_tried: bool,
+    /// Whether the pages follow the way the phone is held: the switch is on
+    /// and the helper is at work.
+    hold_follows: bool,
+    /// The brightness the light has the panel at, once it has stood for
+    /// [`LIGHT_STAND`], and since the light was last other than it.
+    light_aim: Option<f32>,
+    light_since: Option<Instant>,
     hold_at: Instant,
     inputs: Inputs,
     started: Instant,
@@ -1606,7 +1639,11 @@ impl<'a> Pages<'a> {
         // to bring the sensors up, and is started before the panel is. Until
         // it has said which way the phone is held, and always where it could
         // not be started, the pages lie upright, as the panel scans them.
-        let hold_helper = follows && start_hold_helper();
+        // It is started for the brightness that follows the light as well.
+        let adapts = kept.settings().is_some_and(|settings| settings.auto_brightness);
+        let hold_helper = (follows || adapts) && start_hold_helper();
+        let hold_tried = follows || adapts;
+        let hold_follows = follows && hold_helper;
         let mut landscape = false;
         // The helper of an earlier run may be saying already which way the
         // phone is held.
@@ -1774,6 +1811,10 @@ impl<'a> Pages<'a> {
             turned_flipped: landscape && flipped,
             turning: None,
             hold_helper,
+            hold_tried,
+            hold_follows,
+            light_aim: None,
+            light_since: None,
             hold_at: Instant::now(),
             inputs,
             started,
@@ -2168,13 +2209,84 @@ impl<'a> Pages<'a> {
         }
     }
 
+    /// See that the helper runs once a setting needs what it says, and that
+    /// the pages follow the way the phone is held only while that switch is
+    /// on. A switch turned on after the start has the helper started then.
+    fn want_helper(&mut self) {
+        let (follows, adapts) = (self.app.state.auto_landscape, self.app.state.auto_brightness);
+        if !self.hold_helper && !self.hold_tried && (follows || adapts) {
+            self.hold_tried = true;
+            self.hold_helper = start_hold_helper();
+        }
+        self.hold_follows = follows && self.hold_helper;
+    }
+
+    /// With the switch on and the helper saying how much light there is, the
+    /// panel's full brightness follows it: a change counts once it has stood
+    /// for [`LIGHT_STAND`], and the panel fades over to it. With the switch
+    /// off, or nothing said for some seconds, the slider's place stands.
+    ///
+    /// What the sensor reads is the light around and some of the panel's own,
+    /// which grows with the brightness; so the brightness is not to be made
+    /// to depend on that again by taking the panel's light off the reading:
+    /// how much of it reaches the sensor changes with how the phone lies,
+    /// and the brightness then swings up and down.
+    fn follow_light(&mut self) {
+        let before = self.app.state.auto_light;
+        self.move_with_light();
+        // The slider on the settings page stands where the panel is.
+        if self.app.state.auto_light != before && self.app.screen() == Screen::Settings {
+            self.app.refresh();
+        }
+    }
+
+    fn move_with_light(&mut self) {
+        let Some(lux) = self.app.state.auto_brightness.then(light_said).flatten() else {
+            self.app.state.auto_light = None;
+            self.light_aim = None;
+            self.light_since = None;
+            return;
+        };
+        let want = App::light_level(lux);
+        match self.light_aim {
+            None => {
+                // From where the slider has the panel, were it brighter than
+                // the light would have it, so that it does not flash up at
+                // the first reading.
+                self.light_aim = Some(want);
+                self.light_since = None;
+                self.app.state.auto_light = Some(self.app.state.auto_light.unwrap_or(self.app.state.brightness.min(want)));
+            }
+            Some(aim) if (want - aim).abs() <= LIGHT_STEP => self.light_since = None,
+            Some(_) => match self.light_since {
+                None => self.light_since = Some(Instant::now()),
+                Some(since) if since.elapsed() >= LIGHT_STAND => {
+                    self.light_aim = Some(want);
+                    self.light_since = None;
+                }
+                Some(_) => {}
+            },
+        }
+        let aim = self.light_aim.unwrap_or(want);
+        let Some(shown) = self.app.state.auto_light else { return };
+        // A tenth of the way at every look, which is a fade of about half
+        // a second; the last step lands on it exactly.
+        let step = shown + 0.1 * (aim - shown);
+        self.app.state.auto_light = Some(if (step - aim).abs() < 0.004 { aim } else { step });
+    }
+
     /// With the switch on and the helper at work, the pages take the way the
     /// phone is held as the helper comes to say it; under work they wait.
     fn follow_hold(&mut self) -> Result<()> {
+        self.want_helper();
         if !self.hold_helper || self.hold_at.elapsed() < HOLD_POLL {
             return Ok(());
         }
         self.hold_at = Instant::now();
+        self.follow_light();
+        if !self.hold_follows {
+            return Ok(());
+        }
         let (landscape, flipped) = self.wanted_hold();
         if landscape == self.turned.is_some() && flipped == self.turned_flipped {
             return Ok(());

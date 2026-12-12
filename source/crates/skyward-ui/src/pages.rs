@@ -387,11 +387,12 @@ pub fn settings(cx: &Ctx) -> Frame {
     let below = [
         Row::new(l.pick(texts::page::SCREEN_TIMEOUT)).trail(Trail::Value(&off)),
         Row::new(l.pick(texts::settings::AUTO_LANDSCAPE)).trail(Trail::Switch(s.auto_landscape)),
+        Row::new(l.pick(texts::settings::AUTO_BRIGHTNESS)).trail(Trail::Switch(s.auto_brightness)),
         Row::new(l.pick(texts::settings::DOUBLE_TAP)).trail(Trail::Switch(s.double_tap)),
     ];
-    let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::SCREEN_BRIGHTNESS), s.brightness, &below);
+    let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::SCREEN_BRIGHTNESS), s.shown_brightness(), &below);
     out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Brightness) });
-    out.extend(slider.below.iter().zip([Action::Open(Screen::ScreenOff), Action::Toggle(Switch::AutoLandscape), Action::Toggle(Switch::DoubleTap)]).map(|(&rect, action)| Hit { rect, action }));
+    out.extend(slider.below.iter().zip([Action::Open(Screen::ScreenOff), Action::Toggle(Switch::AutoLandscape), Action::Toggle(Switch::AutoBrightness), Action::Toggle(Switch::DoubleTap)]).map(|(&rect, action)| Hit { rect, action }));
     y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::VIBRATION));
     let below = [Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate))];
     let vibration = widgets::slider_card(&mut c, t, f, y, Caption::Vibrate, l.pick(texts::settings::VIBRATION_INTENSITY), s.vibration, &below);

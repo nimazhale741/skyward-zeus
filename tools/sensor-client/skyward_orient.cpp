@@ -1,18 +1,21 @@
-// skyward-orient: tells the Skyward recovery which way the phone is held.
+// skyward-orient: tells the Skyward recovery which way the phone is held
+// and how much light there is around it.
 //
 // It brings the sensor services of the vendor partition up as the system
 // would (the sensor co-processor, the node service that makes its services
 // visible, the PDR helper, the FastRPC daemon, the Qualcomm sensor HAL), then
-// reads the accelerometer through android.hardware.sensors@2.1 (HIDL) without
-// the Android framework, and writes which way the phone is held:
+// reads the accelerometer and the light sensor through
+// android.hardware.sensors@2.1 (HIDL) without the Android framework, and
+// writes which way the phone is held:
 //
 //   p  upright
 //   l  sideways, the phone's top toward the left
 //   r  sideways, the phone's top toward the right
 //
-// into /tmp/skyward-orientation. The file is written again every second, so
-// that its age tells whether this program is still running. A copy that finds
-// the file fresh ends at once: one is already at work.
+// into /tmp/skyward-orientation, and the light in lux as a decimal number
+// into /tmp/skyward-light. The files are written again every second, so
+// that their age tells whether this program is still running. A copy that
+// finds the first file fresh ends at once: one is already at work.
 //
 // Layouts follow AOSP 12 (android-12.0.0_r1): system/libhidl, system/libfmq
 // and hardware/interfaces/sensors/{1.0,2.1}. The read and write positions of
@@ -38,6 +41,7 @@
 #include <time.h>
 
 static const char* HOLD_FILE = "/tmp/skyward-orientation";
+static const char* LIGHT_FILE = "/tmp/skyward-light";
 static const char* LOG_FILE = "/tmp/skyward-orient.log";
 
 static double now_s() { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec / 1e9; }
@@ -299,6 +303,18 @@ static bool write_hold(char hold) {
     return rename(temporary, HOLD_FILE) == 0;
 }
 
+/// Say how much light there is, in lux. Nothing is written before the
+/// light sensor has said, so that a file is a reading and not a guess.
+static bool write_light(float lux) {
+    char temporary[64];
+    snprintf(temporary, sizeof(temporary), "%s.new", LIGHT_FILE);
+    FILE* f = fopen(temporary, "w");
+    if (!f) return false;
+    fprintf(f, "%.1f\n", lux);
+    fclose(f);
+    return rename(temporary, LIGHT_FILE) == 0;
+}
+
 int main(int argc, char** argv) {
     const bool swap = argc > 1 && strcmp(argv[1], "swap") == 0;
 
@@ -310,6 +326,7 @@ int main(int argc, char** argv) {
         if (age >= 0 && age < 4) return 0;
     }
     unlink(HOLD_FILE);
+    unlink(LIGHT_FILE);
     // Said at once, so that a copy starting beside this one ends; the pages
     // read it as no way said yet.
     write_hold('?');
@@ -355,16 +372,25 @@ int main(int argc, char** argv) {
     }
 
     int32_t accel = -1;
+    // The light sensor that is on only while asked: the other of this phone's
+    // two wakes the processor for each change of light.
+    int32_t illum = -1, any_light = -1;
     auto listed = [&](const hidl_vec<SensorInfo21>& v) {
         for (uint32_t i = 0; i < v.mSize; i++) {
             const SensorInfo21& s = v.mBuffer[i];
             if (s.type == 1 && accel < 0 && s.nameBuf && s.nameSize > 0 && strstr(s.nameBuf, "Accelerometer")) accel = s.sensorHandle;
+            if (s.type == 5) {
+                if (any_light < 0) any_light = s.sensorHandle;
+                if (illum < 0 && s.nameBuf && s.nameSize > 0 && strstr(s.nameBuf, "Light") && !strstr(s.nameBuf, "Wakeup")) illum = s.sensorHandle;
+            }
         }
         logmsg("sensors found", (long)v.mSize, true);
     };
     ((FnSensorsList)sList)(self, std::function<void(const hidl_vec<SensorInfo21>&)>(listed));
     logmsg("accelerometer handle", (long)accel, true);
     if (accel < 0) return 1;
+    if (illum < 0) illum = any_light;
+    logmsg("light sensor handle", (long)illum, true);
 
     Queue ev, wl;
     if (!makeQueue(ev, 2048, sizeof(Event21))) return 1;
@@ -380,6 +406,16 @@ int main(int argc, char** argv) {
     logmsg("activate result", ra.val, true);
     if (ra.exc != 0 || ra.val != 0) return 1;
 
+    // The light is read four times a second where it changes; a sensor that
+    // cannot be had leaves the pages the slider's brightness.
+    bool lit = false;
+    if (illum >= 0 && illum != accel) {
+        RetR lb = ((FnBatch)sBat)(self, illum, 250000000LL, 0LL);
+        RetR la = ((FnActivate)sAct)(self, illum, true);
+        lit = lb.exc == 0 && lb.val == 0 && la.exc == 0 && la.val == 0;
+        logmsg("light sensor activate result", la.val, true);
+    }
+
     // The accelerometer's frame is the phone's: x toward its right side, y
     // toward its top, z out of the screen. Held flat, gravity is on z; held
     // upright, on y; held sideways, on x, positive with the phone's top
@@ -392,6 +428,11 @@ int main(int argc, char** argv) {
     bool any = false;
     char hold = 0, pending = 0, written = 0;
     double pending_since = 0, last_write = 0, last_drop = 0, last_eval = 0;
+    // The last reading of the light and when it came; written at once and
+    // again each second.
+    float lux = 0;
+    bool lit_read = false;
+    double lit_at = 0, light_written = 0;
 
     for (;;) {
         uint64_t w = *wp;
@@ -404,6 +445,13 @@ int main(int argc, char** argv) {
                 gy += 0.25 * (e->u.vec3.y - gy);
                 gz += 0.25 * (e->u.vec3.z - gz);
                 any = true;
+            } else if (lit && e->sensorHandle == illum && e->sensorType == 5) {
+                float reading = e->u.data[0];
+                if (reading >= 0 && reading < 1e6) {
+                    lux = reading;
+                    lit_read = true;
+                    lit_at = now_s();
+                }
             }
         }
         *rp = r;
@@ -455,6 +503,9 @@ int main(int argc, char** argv) {
                 written = hold;
                 last_write = t;
             }
+        }
+        if (lit_read && (lit_at > light_written || t - light_written >= 1.0)) {
+            if (write_light(lux)) light_written = t;
         }
         if (t - last_drop >= 5) {
             last_drop = t;

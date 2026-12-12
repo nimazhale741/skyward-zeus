@@ -35,6 +35,8 @@ pub enum Switch {
     DoubleTap,
     /// Lay the pages out across the panel's long side.
     AutoLandscape,
+    /// Set the panel's brightness from the light around the phone.
+    AutoBrightness,
     /// Turn the WLAN on when the recovery starts.
     WlanOnBoot,
     /// Keep the credential that opens the data partition.
@@ -342,6 +344,13 @@ impl SystemZone {
 }
 
 impl State {
+    /// Where the brightness slider is shown: where the light has the panel
+    /// while the brightness follows it and something has been heard of the
+    /// light, and otherwise the slider's own place.
+    pub fn shown_brightness(&self) -> f32 {
+        if self.auto_brightness { self.auto_light.unwrap_or(self.brightness) } else { self.brightness }
+    }
+
     /// The installed system's time zone, while the clock keeps it.
     pub fn followed(&self) -> Option<&SystemZone> {
         self.system_zone.as_ref().filter(|_| self.follow_system_zone)
@@ -419,7 +428,7 @@ impl App {
     /// Where a slider stands, as a share of its span.
     pub(super) fn level(&self, which: Slider) -> f32 {
         match which {
-            Slider::Brightness => self.state.brightness,
+            Slider::Brightness => self.state.shown_brightness(),
             Slider::Vibration => self.state.vibration,
         }
     }
@@ -427,6 +436,13 @@ impl App {
     /// Set a slider to `level` of its span, the brightness no lower than
     /// its floor, and draw the slider at `track` on the page again.
     pub(super) fn set_level(&mut self, t: &Theme, which: Slider, track: Rect, level: f32) {
+        if which == Slider::Brightness && self.state.auto_brightness {
+            // The slider takes the panel back from the light, from where it
+            // stands; the switch beside it is drawn off again.
+            self.state.auto_brightness = false;
+            self.state.auto_light = None;
+            self.refresh();
+        }
         let value = match which {
             Slider::Brightness => &mut self.state.brightness,
             Slider::Vibration => &mut self.state.vibration,
@@ -472,6 +488,29 @@ mod tests {
         assert!(app.theme().dark);
         tap(&mut app, &f, &i, Action::Theme { dark: false });
         assert!(!app.state.dark);
+    }
+
+    #[test]
+    fn the_brightness_slider_stands_where_the_light_has_the_panel() {
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = true;
+        assert_eq!(app.level(Slider::Brightness), app.state.brightness, "nothing heard of the light yet: the slider's own place");
+        app.state.auto_light = Some(0.3);
+        assert_eq!(app.level(Slider::Brightness), 0.3, "where the light has the panel");
+        app.state.auto_brightness = false;
+        assert_eq!(app.level(Slider::Brightness), app.state.brightness, "the switch off: the slider's own place again");
+    }
+
+    #[test]
+    fn moving_the_brightness_slider_takes_the_panel_back_from_the_light() {
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = true;
+        app.state.auto_light = Some(0.3);
+        let t = app.theme();
+        app.set_level(&t, Slider::Brightness, Rect { x: 0.0, y: 0.0, w: 400.0, h: 40.0 }, 0.6);
+        assert!(!app.state.auto_brightness, "the switch goes off");
+        assert_eq!(app.state.auto_light, None);
+        assert!((app.state.brightness - 0.6).abs() < 1e-5, "the panel keeps the place the slider was set to");
     }
 
     #[test]

@@ -613,6 +613,7 @@ reboot_to_use = "更新完成後，重新啟動到復原模式即可使用新版
 
 [settings]
 auto_landscape = "自動旋轉"
+auto_brightness = "自動亮度"
 remember_password = "記住解密密碼"
 remember_password_note = "開啟後，成功解鎖 data 分區的密碼會被加密保存，下次自動嘗試；關閉立即刪除。"
 double_tap = "雙擊點亮螢幕"

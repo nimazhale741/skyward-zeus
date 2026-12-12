@@ -19,6 +19,11 @@ pub struct State {
     /// Lay the pages out across the panel's long side, and turn the scanout
     /// with them, as the phone is held sideways.
     pub auto_landscape: bool,
+    /// The panel's full brightness follows the light around the phone.
+    pub auto_brightness: bool,
+    /// How bright the panel is to be at its brightest while the brightness
+    /// follows the light, from 0 to 1; none while the slider's place stands.
+    pub auto_light: Option<f32>,
     /// Two taps on the dark glass light the panel, within 300 ms and 8% of
     /// the width of each other.
     pub double_tap: bool,
@@ -275,6 +280,8 @@ impl Default for State {
             // Two minutes.
             screen_off: 3,
             auto_landscape: false,
+            auto_brightness: false,
+            auto_light: None,
             double_tap: true,
             wlan_on_boot: true,
             remember_password: false,

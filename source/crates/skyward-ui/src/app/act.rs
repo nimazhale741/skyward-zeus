@@ -83,6 +83,7 @@ impl App {
                     Switch::DisableAvb => &mut self.state.disable_avb,
                     Switch::DoubleTap => &mut self.state.double_tap,
                     Switch::AutoLandscape => &mut self.state.auto_landscape,
+                    Switch::AutoBrightness => &mut self.state.auto_brightness,
                     Switch::WlanOnBoot => &mut self.state.wlan_on_boot,
                     Switch::RememberPassword => &mut self.state.remember_password,
                     Switch::ShowPassword => &mut self.state.show_password,
@@ -91,6 +92,10 @@ impl App {
                 };
                 *on = !*on;
                 let now_on = *on;
+                if switch == Switch::AutoBrightness && !now_on {
+                    // The slider's place lights the panel again.
+                    self.state.auto_light = None;
+                }
                 self.refresh();
                 if switch == Switch::FileTransfer {
                     return vec![Effect::FileTransfer(now_on)];

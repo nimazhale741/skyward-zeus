@@ -3,6 +3,41 @@
 
 use super::*;
 
+/// The brightness the phone's own system gives the light at index `at` of
+/// the lights it names ([`SYSTEM_LUX`]), as a share of the normal maximum:
+/// its values are out of [`SYSTEM_FULL`], the level of that maximum.
+fn system_level(at: usize) -> f32 {
+    SYSTEM_LEVELS[at] as f32 / SYSTEM_FULL as f32
+}
+
+/// The lights, in lux, at which the phone's own system names how bright the
+/// screen is to be with the brightness following the light, as its product
+/// overlay has them (`config_autoBrightnessLevels`); [`SYSTEM_LEVELS`] has
+/// one brightness more, for no light at all.
+const SYSTEM_LUX: [u32; 107] = [
+    1, 2, 4, 6, 8, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 120, 140, 160, 180,
+    200, 220, 240, 260, 280, 300, 320, 340, 360, 380, 400, 420, 440, 460, 480, 500, 700, 900, 1100, 1300, 1500, 1700,
+    1900, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 7500, 8000, 8500, 9000, 9500, 10000,
+    10500, 11000, 11500, 12000, 12500, 13000, 13500, 14000, 14500, 15000, 16000, 17000, 18000, 19000, 20000, 21000,
+    22000, 23000, 24000, 25000, 26000, 27000, 28000, 29000, 30000, 35000, 40000, 45000, 50000, 55000, 60000, 65000,
+    70000, 75000, 80000, 85000, 90000, 95000, 100000,
+];
+
+/// How bright the screen is at no light at all and at each light of
+/// [`SYSTEM_LUX`], out of [`SYSTEM_FULL`], as the same overlay has it
+/// (`config_autoBrightnessLcdBacklightValues`).
+const SYSTEM_LEVELS: [u16; 108] = [
+    36, 54, 65, 163, 199, 243, 278, 376, 483, 622, 663, 671, 671, 671, 679, 679, 679, 687, 687, 696, 696, 696, 696,
+    704, 704, 712, 728, 737, 745, 761, 769, 786, 794, 810, 819, 827, 851, 859, 868, 884, 892, 909, 917, 933, 950,
+    1122, 1285, 1474, 1678, 1850, 2104, 2293, 2416, 3022, 3276, 3412, 3549, 3685, 3822, 3958, 4095, 4095, 4095, 4095,
+    4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095,
+    4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095,
+    4095, 4095, 4095, 4095, 4095, 4095,
+];
+
+/// The backlight level of the normal maximum the system's values are out of.
+const SYSTEM_FULL: u16 = 4095;
+
 impl App {
     pub fn display_on(&self) -> bool {
         self.display_on
@@ -15,8 +50,25 @@ impl App {
         if !self.display_on {
             return self.darkening.filter(|_| self.curtain.level(now) > 0.0);
         }
-        let (full, level) = (self.state.brightness, self.bright.level(now));
+        // With the brightness following the light, the panel is as bright as
+        // the light has it; otherwise as the slider's place has it.
+        let (full, level) = (self.state.auto_light.unwrap_or(self.state.brightness), self.bright.level(now));
         Some(full * level + dim_level(full) * (1.0 - level))
+    }
+
+    /// How bright the panel is to be at its brightest, from 0 to 1, in light
+    /// of `lux`, by the curve of the phone's own system: the brightness it
+    /// names at no light at all and then at each of the lights in
+    /// [`SYSTEM_LUX`], and in between as far along as the light is.
+    pub fn light_level(lux: f32) -> f32 {
+        if !lux.is_finite() || lux <= 0.0 {
+            return system_level(0);
+        }
+        let Some(at) = SYSTEM_LUX.iter().position(|&light| lux < light as f32) else {
+            return 1.0;
+        };
+        let (under, a) = (at.checked_sub(1).map_or(0.0, |i| SYSTEM_LUX[i] as f32), system_level(at));
+        (a + (system_level(at + 1) - a) * ((lux - under) / (SYSTEM_LUX[at] as f32 - under)).clamp(0.0, 1.0)).clamp(a, 1.0)
     }
 
     /// Something was touched or pressed: the panel stays at full
@@ -157,6 +209,40 @@ mod tests {
         assert!(app.key(Key::Power, 1000).is_empty());
         assert_eq!(app.key_up(Key::Power, 1050), vec![Effect::Ticks]);
         assert!(!app.display_on(), "let go sooner, it turns the panel off then");
+    }
+
+    #[test]
+    fn the_brightness_follows_the_light_from_a_floor_to_the_normal_maximum() {
+        let darkest = 36.0 / 4095.0;
+        assert!((App::light_level(f32::NAN) - darkest).abs() < 1e-6, "a light not read is the darkest the system has");
+        assert!((App::light_level(-3.0) - darkest).abs() < 1e-6, "and no darker than in the dark");
+        assert_eq!(App::light_level(1e9), 1.0, "and no brighter than the normal maximum");
+        let mut last = 0.0;
+        for lux in [0.0, 1.0, 10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0, 6000.0] {
+            let level = App::light_level(lux);
+            assert!(level >= last, "{lux} lux is no darker than the light before it");
+            last = level;
+        }
+        // What the system's own curve says at the lights it names.
+        assert!((App::light_level(8.0) - 243.0 / 4095.0).abs() < 1e-6, "a lit room at night");
+        assert!((App::light_level(300.0) - 819.0 / 4095.0).abs() < 1e-6, "a bright room");
+        assert!((App::light_level(6000.0) - 1.0).abs() < 1e-6, "out in the sun");
+        // Halfway between two lights it names, as far along as the light is.
+        let between = App::light_level(150.0);
+        let (under, over) = (App::light_level(140.0), App::light_level(160.0));
+        assert!((between - (under + over) / 2.0).abs() < 1e-6, "between 140 and 160 lux");
+    }
+
+    #[test]
+    fn with_the_brightness_following_the_light_the_panel_is_as_bright_as_the_light_has_it() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.tick(0);
+        let slider = app.panel(0).expect("the panel is lit");
+        assert_eq!(slider, SLIDER_START);
+        app.state.auto_light = Some(0.25);
+        assert_eq!(app.panel(0), Some(0.25), "the light's brightness, not the slider's");
+        app.state.auto_light = None;
+        assert_eq!(app.panel(0), Some(SLIDER_START), "the slider's again once the light says nothing");
     }
 
     #[test]
