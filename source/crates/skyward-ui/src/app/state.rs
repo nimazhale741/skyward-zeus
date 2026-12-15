@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// Something the recovery started without, as it could not be opened or
+/// read: the pages come up all the same, and the home page tells of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// The vibration motor.
+    Vibration,
+    /// The panel's backlight, so its brightness stays as it is.
+    Brightness,
+    /// The settings kept from the starts before.
+    Settings,
+    /// The phone's details, but for what its configuration tells.
+    Details,
+}
+
+/// AVB's two checks on the slot the phone runs from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AvbState {
+    /// The bootloader checks the signatures of what it starts.
+    pub verification: bool,
+    /// dm-verity checks the system's blocks as they are read.
+    pub verity: bool,
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,26 +36,16 @@ pub struct State {
     pub language_chosen: bool,
     pub dark: bool,
     pub brightness: f32,
+    /// The pages lie as the phone is held.
+    pub auto_landscape: bool,
+    /// The light around the phone sets the panel's brightness.
+    pub auto_brightness: bool,
+    /// The brightness the light has the panel at while it is followed,
+    /// where the slider shows it; none while the slider's place lights it.
+    pub auto_light: Option<f32>,
     /// How long the screen stays on with nothing touched, by its place in
     /// [`SCREEN_OFF`].
     pub screen_off: usize,
-    /// Lay the pages out across the panel's long side, and turn the scanout
-    /// with them, as the phone is held sideways.
-    pub auto_landscape: bool,
-    /// The panel's full brightness follows the light around the phone.
-    pub auto_brightness: bool,
-    /// How bright the panel is to be at its brightest while the brightness
-    /// follows the light, from 0 to 1; none while the slider's place stands.
-    pub auto_light: Option<f32>,
-    /// Two taps on the dark glass light the panel, within 300 ms and 8% of
-    /// the width of each other.
-    pub double_tap: bool,
-    /// The WLAN is turned on when the recovery starts.
-    pub wlan_on_boot: bool,
-    /// The credential that opens the data partition is kept between starts.
-    pub remember_password: bool,
-    /// The credential kept from an earlier start, where one is.
-    pub remembered: Option<String>,
     /// The clock and the times on the pages keep the time zone the
     /// installed system is set to, where that is known.
     pub follow_system_zone: bool,
@@ -52,11 +65,37 @@ pub struct State {
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
+    /// Two taps on the dark glass light the panel, within 300 ms and 8% of
+    /// the width of each other.
+    pub double_tap: bool,
+    /// The credential that opens the data partition is kept between starts.
+    pub remember_password: bool,
+    /// The credential kept from an earlier start, where one is.
+    pub remembered: Option<String>,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// A computer connected over USB gets a root shell over adb.
+    pub adb: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
+    /// Wiping internal storage leaves the backups kept in it.
+    pub keep_backups: bool,
+    /// What the factory reset page has chosen to leave of internal
+    /// storage; nothing is chosen until the user chooses.
+    pub reset_keep: Option<Keep>,
+    /// A factory reset that keeps files leaves the second system too.
+    pub keep_systems: bool,
+    /// The update that holds a factory reset back, where one does.
+    pub reset_hold: Option<Hold>,
+    /// A factory reset that keeps files stopped once files had gone, and
+    /// is still to be gone on with.
+    pub reset_unfinished: bool,
+    /// What the wipe pages know of the data partition.
+    pub sizes: Sizes,
+    /// What the recovery started without, in the order the home page tells
+    /// of it.
+    pub missing: Vec<Missing>,
     /// The phone has a cache partition, which the wipe page then offers.
     pub cache_partition: bool,
     /// How many folders of its own the phone keeps logs in on the data
@@ -96,6 +135,12 @@ pub struct State {
     pub backup_to: Place,
     pub compress: bool,
     pub verify: bool,
+    /// What the backup made next is called, and what is noted of it; none
+    /// where nothing was typed.
+    pub backup_name: Option<String>,
+    pub backup_note: Option<String>,
+    /// A backup's name and note as they are typed on their page.
+    pub naming: Option<Naming>,
     /// The backups found, newest first, those that cannot be read last.
     pub backups: Vec<BackupEntry>,
     /// The backup the restore page shows, as it was found, and which of its
@@ -103,8 +148,10 @@ pub struct State {
     pub restore: Option<(BackupEntry, [bool; 5])>,
     /// Backing up or restoring under way, or how it last ended.
     pub backup_job: Option<BackupJob>,
-    /// Which logs to export: the recovery's, the kernel's.
-    pub logs: [bool; 2],
+    /// Which logs to export, by place in [`LOGS`].
+    pub logs: [bool; LOGS.len()],
+    /// Which of the logs that are not always there the phone has now.
+    pub log_sources: LogSources,
     /// Where the logs go: 0 for the temporary folder, 1 for internal
     /// storage.
     pub logs_to: usize,
@@ -133,25 +180,19 @@ pub struct State {
     /// lock its users' own files wait on.
     pub data: Data,
     pub code: String,
+    /// How the phone's secure hardware turned down the last try at that
+    /// screen lock, until another is begun or the wait it asks for is
+    /// over.
+    pub turned_down: Option<TurnedDown>,
     /// What is typed in the search field.
-    pub search: String,
+    pub search: Line,
     /// The on-screen keyboard's layer.
     pub layer: Layer,
-    /// The key of the on-screen keyboard, or the choice of a list open over
-    /// the page, a finger holds down.
-    pub held: Option<Action>,
+    /// The keys of the on-screen keyboard fingers hold down, and the choice
+    /// of a list open over the page a finger holds down.
+    pub held: Vec<Action>,
     /// The folder the file manager shows.
     pub files: Folder,
-    /// The order the file manager lists a folder in.
-    pub file_sort: FileSort,
-    /// AVB's two checks, once read.
-    pub avb: Option<AvbState>,
-    /// A check asked to be turned off, waiting for the second touch.
-    pub avb_pending: Option<bool>,
-    /// The vbmeta copies kept in internal storage, newest first.
-    pub avb_backups: Vec<String>,
-    /// The copy asked to be deleted, waiting for the second touch.
-    pub avb_delete: Option<usize>,
     /// The folder of internal storage a file to install is chosen in, its
     /// path from the top of the storage.
     pub storage: Folder,
@@ -165,19 +206,30 @@ pub struct State {
     pub fastboot: Fastboot,
     pub erase: Erase,
     pub asked: Asked,
-    /// The entry picked to copy or move, while a folder for it is looked
-    /// for.
+    /// The entries of the folder shown that are ticked, by name, while the
+    /// file manager has its entries ticked to copy, move or delete several
+    /// at once.
+    pub ticked: Option<BTreeSet<String>>,
+    /// The list of what can be done in the folder shown is open under the
+    /// round button that opens it.
+    pub folder_menu: bool,
+    /// The entries picked to copy or move, while a folder for them is
+    /// looked for.
     pub clip: Option<Clip>,
-    /// What is typed as an entry's new name.
-    pub new_name: String,
+    /// What is typed as an entry's new name, or as the name of a folder or
+    /// a file to make.
+    pub new_name: Line,
     /// The text file the editor page shows, as typed so far.
     pub editor: Option<Editor>,
+    /// The text last cut or copied in the editor, kept to put in again
+    /// there or in another file.
+    pub text_clip: Option<String>,
     /// Deleting the entry the file page shows, or the backup the restore
     /// page shows, was asked for; a swipe confirms it.
     pub asking_delete: bool,
     /// A copy or move waiting on what to do with the names taken where it
     /// goes, and those names.
-    pub clash: Option<(Clip, String, Vec<String>)>,
+    pub clash: Option<Clash>,
     /// Work on files under way, or how it last ended.
     pub job: Option<FileJob>,
     /// Giving the data partition's files their SELinux labels under way, or
@@ -203,11 +255,19 @@ pub struct State {
     /// The KMI chosen on the KernelSU page, by its place in the list; with
     /// none chosen, the one the kernel's own version picks.
     pub kernel_su_kmi: Option<usize>,
-    /// A `kernelsu.ko` the user chose rather than the one the KMI names.
+    /// A kernelsu.ko the user chose rather than the one the KMI names.
     pub kernel_su_ko: Option<String>,
     /// The KernelSU install fetches the latest release from GitHub rather
     /// than using the payloads carried in the recovery.
     pub kernel_su_online: bool,
+    /// AVB's two checks on the running slot, as the runtime last read them,
+    /// and the change asked for before the second touch agrees to it.
+    pub avb: Option<AvbState>,
+    pub avb_pending: Option<bool>,
+    /// The vbmeta copies kept in internal storage, as the runtime read them.
+    pub avb_backups: Vec<String>,
+    /// The copy asked to be deleted, by its place in the list.
+    pub avb_delete: Option<usize>,
     /// Writing KernelSU, or how it last ended.
     pub kernel_su_job: Option<KernelSuJob>,
     /// What Magisk and the phone say, and writing it.
@@ -220,7 +280,7 @@ pub struct State {
     /// APK.
     pub folkpatch_check: FolkPatchCheck,
     pub folkpatch_download: Option<FolkPatchDownloadJob>,
-    /// The folders a `kernelsu.ko` is chosen in, apart from the ones the
+    /// The folders a kernelsu.ko is chosen in, apart from the ones the
     /// installer's chooser shows.
     pub ko_storage: Folder,
     pub ko_drive: Folder,
@@ -233,18 +293,29 @@ pub struct State {
     /// The WLAN, as the runtime last told it; none on a phone whose WLAN the
     /// recovery does not bring up.
     pub wlan: Option<Wlan>,
+    /// The WLAN's switch as it was last turned, which is kept between
+    /// starts: the WLAN comes on again with the recovery where it was on.
+    pub wlan_on: bool,
+    /// The networks joined before, kept between starts with what each was
+    /// joined with, the one joined last first.
+    pub saved: SavedNetworks,
+    /// The networks kept that are not joined by themselves again until the
+    /// recovery starts anew: those the user left, and those that refused
+    /// the password kept for them.
+    pub left: Vec<Vec<u8>>,
+    /// The network the pages last asked the runtime to join, while it is
+    /// the one being joined or the runtime has yet to tell of it; no other
+    /// is joined by itself meanwhile.
+    pub asked_join: Option<AskedJoin>,
     /// The network the password page is for, and what is typed there.
     pub joining: Option<Network>,
     /// The network the details page is of, as it was found.
     pub details: Option<Network>,
-    /// The networks the phone holds, as the store last said, for the WLAN
-    /// page's section of them.
-    pub saved: Vec<Saved>,
     /// The network the page that adds one is adding.
     pub adding: Option<Adding>,
     /// The password typed on the password page or the page that adds a
     /// network, and whether it shows.
-    pub password: String,
+    pub password: Line,
     pub show_password: bool,
     /// The phone maker's update server is known, and the update page asks
     /// it.
@@ -261,15 +332,6 @@ pub struct State {
     pub traffic: Traffic,
 }
 
-/// AVB's two checks on the slot the phone runs from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AvbState {
-    /// The bootloader checks the signatures of what it starts.
-    pub verification: bool,
-    /// dm-verity checks the system's blocks as they are read.
-    pub verity: bool,
-}
-
 impl Default for State {
     fn default() -> Self {
         State {
@@ -277,24 +339,31 @@ impl Default for State {
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,
-            // Two minutes.
-            screen_off: 3,
             auto_landscape: false,
             auto_brightness: false,
             auto_light: None,
-            double_tap: true,
-            wlan_on_boot: true,
-            remember_password: false,
-            remembered: None,
+            // Two minutes.
+            screen_off: 3,
             follow_system_zone: true,
             time_zone: listed(FIRST_ZONE).expect("the first zone is one listed"),
             system_zone: None,
             now: 0,
             vibrate: true,
             vibration: SLIDER_START,
+            double_tap: true,
+            remember_password: false,
+            remembered: None,
             file_transfer: true,
+            adb: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
+            keep_backups: true,
+            reset_keep: None,
+            keep_systems: true,
+            reset_hold: None,
+            reset_unfinished: false,
+            sizes: Sizes::default(),
+            missing: Vec::new(),
             cache_partition: false,
             phone_logs: 0,
             pattern: Vec::new(),
@@ -314,10 +383,14 @@ impl Default for State {
             backup_to: Place::Storage,
             compress: false,
             verify: true,
+            backup_name: None,
+            backup_note: None,
+            naming: None,
             backups: Vec::new(),
             restore: None,
             backup_job: None,
-            logs: [true, true],
+            logs: [true; LOGS.len()],
+            log_sources: LogSources::default(),
             logs_to: 0,
             boot_slots: None,
             next_slot: None,
@@ -328,15 +401,11 @@ impl Default for State {
             system_notice: None,
             data: Data::Closed,
             code: String::new(),
-            search: String::new(),
+            turned_down: None,
+            search: Line::default(),
             layer: Layer::Letters,
-            held: None,
+            held: Vec::new(),
             files: Folder::new("/"),
-            file_sort: FileSort::Name,
-            avb: None,
-            avb_pending: None,
-            avb_backups: Vec::new(),
-            avb_delete: None,
             storage: Folder::new(""),
             usb_drive: None,
             drive: Folder::new(""),
@@ -344,9 +413,12 @@ impl Default for State {
             fastboot: Fastboot { running: false, link: UsbLink::Unplugged },
             erase: Erase::default(),
             asked: Asked::default(),
+            ticked: None,
+            folder_menu: false,
             clip: None,
-            new_name: String::new(),
+            new_name: Line::default(),
             editor: None,
+            text_clip: None,
             asking_delete: false,
             clash: None,
             job: None,
@@ -361,6 +433,10 @@ impl Default for State {
             kernel_su_kmi: None,
             kernel_su_ko: None,
             kernel_su_online: false,
+        avb: None,
+        avb_pending: None,
+        avb_backups: Vec::new(),
+        avb_delete: None,
             kernel_su_job: None,
             magisk: None,
             magisk_job: None,
@@ -373,11 +449,14 @@ impl Default for State {
             auto_root: AutoRoot::None,
             update: Standing::None,
             wlan: None,
+            wlan_on: false,
+            saved: SavedNetworks::default(),
+            left: Vec::new(),
+            asked_join: None,
             joining: None,
             details: None,
-            saved: Vec::new(),
             adding: None,
-            password: String::new(),
+            password: Line::default(),
             show_password: false,
             update_server: false,
             check: Check::Idle,
@@ -391,12 +470,101 @@ impl Default for State {
 }
 
 impl State {
-    /// The key of the on-screen keyboard a finger holds down.
-    pub fn key_held(&self) -> Option<Cap> {
-        match self.held {
-            Some(Action::Type(cap)) => Some(cap),
+    /// FolkPatch's newest release, as GitHub told of it.
+    pub fn folkpatch_newest(&self) -> Option<&FolkPatchNewest> {
+        match &self.folkpatch_check {
+            FolkPatchCheck::Answered(n) => Some(n),
             _ => None,
         }
+    }
+
+    /// The brightness the panel is at its brightest, where the slider shows
+    /// it: the light's while it is followed, otherwise the slider's own.
+    pub fn shown_brightness(&self) -> f32 {
+        if self.auto_brightness { self.auto_light.unwrap_or(self.brightness) } else { self.brightness }
+    }
+
+    /// The backups found in internal storage: how many, and the bytes
+    /// those that read take.
+    pub fn storage_backups(&self) -> (usize, u64) {
+        let there = self.backups.iter().filter(|b| b.place == Place::Storage);
+        there.fold((0, 0), |(n, bytes), b| (n + 1, bytes + b.held.as_ref().map_or(0, |h| h.size)))
+    }
+
+    /// Whether wiping internal storage leaves its backups: there are some,
+    /// and the wipe page's switch keeps them.
+    pub fn keeps_backups(&self) -> bool {
+        self.keep_backups && self.storage_backups().0 > 0
+    }
+
+    /// The second system, where the phone holds one.
+    pub fn second_system(&self) -> Option<&Other> {
+        match &self.systems {
+            Some(Ok(Overview { other: Some(other), .. })) => Some(other),
+            _ => None,
+        }
+    }
+
+    /// Whether a factory reset as the page has it set leaves the second
+    /// system: there is one, files are kept, and the switch keeps it.
+    pub fn keeps_systems(&self) -> bool {
+        self.keep_systems && self.second_system().is_some() && matches!(self.reset_keep, Some(Keep::Storage | Keep::Backups))
+    }
+
+    /// Why the factory reset the page has set does not start yet, where
+    /// anything stands in its way.
+    pub fn reset_waits(&self) -> Option<ResetWaits> {
+        match self.reset_keep {
+            None => Some(ResetWaits::Choice),
+            Some(_) if self.reset_hold.is_some() => Some(ResetWaits::Update),
+            Some(Keep::Storage | Keep::Backups) if !self.data.storage_open() => Some(ResetWaits::Decrypt),
+            Some(_) => None,
+        }
+    }
+
+    /// The bytes wiping what the wipe page has chosen frees, as far as
+    /// they are measured, and how many parts are chosen.
+    pub fn wipe_chosen(&self) -> (usize, u64) {
+        let chosen = WIPES.iter().zip(self.wipe).filter(|(_, on)| *on);
+        chosen.fold((0, 0), |(n, bytes), (&w, _)| (n + 1, bytes + self.wipe_size(w).unwrap_or(0)))
+    }
+
+    /// The bytes wiping `w` frees, once measured: of internal storage, all
+    /// but the backups that stay.
+    pub fn wipe_size(&self, w: Wipe) -> Option<u64> {
+        let bytes = self.sizes.of(w.part())?;
+        Some(match w {
+            Wipe::Media if self.keeps_backups() => bytes.saturating_sub(self.storage_backups().1),
+            _ => bytes,
+        })
+    }
+
+    /// The logs the page offers: the recovery's and the kernel's always,
+    /// the others where the phone has them now.
+    pub fn logs_offered(&self) -> Vec<Log> {
+        let there = |log: &Log| match log {
+            Log::Recovery | Log::Kernel => true,
+            Log::System => self.log_sources.system,
+            Log::LastStart => self.log_sources.kept > 0,
+        };
+        LOGS.into_iter().filter(there).collect()
+    }
+
+    /// The logs an export takes: those offered that are ticked.
+    pub fn logs_chosen(&self) -> Vec<Log> {
+        let ticked = |log: &Log| LOGS.iter().zip(self.logs).any(|(l, on)| l == log && on);
+        self.logs_offered().into_iter().filter(ticked).collect()
+    }
+
+    /// The keys of the on-screen keyboard fingers hold down.
+    pub fn keys_held(&self) -> Vec<Cap> {
+        self.held
+            .iter()
+            .filter_map(|action| match action {
+                Action::Type(cap) => Some(*cap),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The folder the list on page `screen` shows: the file manager's, or
@@ -406,8 +574,6 @@ impl State {
             Screen::Files => &self.files,
             Screen::Choose(Place::Storage) => &self.storage,
             Screen::Choose(Place::UsbDrive) => &self.drive,
-            Screen::ChooseKo(Place::Storage) => &self.ko_storage,
-            Screen::ChooseKo(Place::UsbDrive) => &self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -417,8 +583,6 @@ impl State {
             Screen::Files => &mut self.files,
             Screen::Choose(Place::Storage) => &mut self.storage,
             Screen::Choose(Place::UsbDrive) => &mut self.drive,
-            Screen::ChooseKo(Place::Storage) => &mut self.ko_storage,
-            Screen::ChooseKo(Place::UsbDrive) => &mut self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -458,22 +622,27 @@ impl State {
         }
     }
 
-    /// FolkPatch's newest release, as GitHub told of it.
-    pub fn folkpatch_newest(&self) -> Option<&FolkPatchNewest> {
-        match &self.folkpatch_check {
-            FolkPatchCheck::Answered(n) => Some(n),
-            _ => None,
-        }
-    }
-
-    /// Whether FolkPatch's newest APK is being downloaded.
-    pub fn downloading_folkpatch(&self) -> bool {
-        self.folkpatch_download.as_ref().is_some_and(|j| j.outcome.is_none())
-    }
-
     /// Whether Skyward is being updated.
     pub fn updating_skyward(&self) -> bool {
         self.skyward_job.as_ref().is_some_and(|j| j.outcome.is_none())
+    }
+
+    /// What the list open under the file manager's round button offers in
+    /// the folder shown, from the top: having its entries ticked, where it
+    /// lists any and none is picked already, and making a folder or a file
+    /// in it.
+    pub fn folder_menu_items(&self) -> Vec<Action> {
+        let listed = self.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
+        let tick = (listed && self.clip.is_none()).then_some(Action::TickEntries);
+        tick.into_iter().chain([Action::NewFolder, Action::NewFile]).collect()
+    }
+
+    /// What the list open under the editor's round button offers, from
+    /// the top: finding and replacing, going to a line, selecting all the
+    /// text, and putting in what was cut or copied, once something was.
+    pub fn editor_menu_items(&self) -> Vec<EditAct> {
+        let paste = self.text_clip.is_some().then_some(EditAct::Paste);
+        [EditAct::Find, EditAct::Goto, EditAct::SelectAll].into_iter().chain(paste).collect()
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the

@@ -140,6 +140,39 @@ impl Canvas {
         Self::filled(w, h, Rgba { r: 0, g: 0, b: 0, a: 0 })
     }
 
+    /// The mean light of the page held, from nought to one: what the panel
+    /// puts on its own sensor follows it, for a page of pale text lights the
+    /// sensor far more than one of dark. Every eighth pixel of every eighth
+    /// row is read, a sixth of a per cent of the page and steady enough.
+    pub fn luma(&self) -> f32 {
+        let span = self.span as usize;
+        if span == 0 {
+            return 0.0;
+        }
+        let row_bytes = span * 4;
+        let rows = self.data.len() / row_bytes;
+        let mut sum: u64 = 0;
+        let mut n: u64 = 0;
+        let mut y = 0;
+        while y < rows {
+            let start = y * row_bytes;
+            let row = &self.data[start..start + row_bytes];
+            let mut x = 0;
+            while x < span {
+                let p = &row[x * 4..x * 4 + 3];
+                sum += p[0] as u64 + p[1] as u64 + p[2] as u64;
+                n += 3;
+                x += 8;
+            }
+            y += 8;
+        }
+        if n == 0 {
+            0.0
+        } else {
+            sum as f32 / (n as f32 * 255.0)
+        }
+    }
+
     /// A canvas every pixel of which is `color`.
     pub fn filled(w: u32, h: u32, color: Rgba) -> Self {
         Self::band(w, h, 0..h, 0..w, color)
@@ -1299,7 +1332,7 @@ fn near_segment(x0: f32, y0: f32, x1: f32, y1: f32, y: f32, reach: f32) -> Optio
 
 /// How many deviations out a shadow reaches: beyond, under a 255th of its
 /// colour is left.
-const SHADOW_REACH: f32 = 3.0;
+pub const SHADOW_REACH: f32 = 3.0;
 
 /// The complementary error function, for `x` from 0 on, by a rational
 /// approximation good to 1.5e-7.
