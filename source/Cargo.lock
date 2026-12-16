@@ -1643,6 +1643,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "miniloop"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad14b72c9fa5a663d069c582d576e5336995e3fafe7d0965d2bba3db1f98c40c"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2457,7 +2463,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skyward"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "abootimg-oxide",
  "aes-gcm",
@@ -2465,6 +2471,7 @@ dependencies = [
  "clap",
  "evdev",
  "hex",
+ "httparse",
  "libc",
  "procfs",
  "serde_json",
@@ -2496,7 +2503,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-backup"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "hex",
@@ -2511,15 +2518,16 @@ dependencies = [
 
 [[package]]
 name = "skyward-binder"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "libc",
+ "skyward-sys",
 ]
 
 [[package]]
 name = "skyward-block"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "hex",
@@ -2531,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-bootimg"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "abootimg-oxide",
  "anyhow",
@@ -2543,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-config"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -2552,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-crypto"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2564,12 +2572,11 @@ dependencies = [
  "sha2 0.10.9",
  "skyward-binder",
  "skyward-block",
- "skyward-sys",
 ]
 
 [[package]]
 name = "skyward-files"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -2577,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-info"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -2592,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-install"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "abootimg-oxide",
  "android-sparse-image",
@@ -2624,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-lp"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "sha2 0.10.9",
@@ -2633,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-modules"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -2642,7 +2649,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-mtp"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "jiff",
@@ -2655,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-net"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "aes",
  "anyhow",
@@ -2672,12 +2679,13 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "skyward-block",
+ "sntpc",
  "ureq",
 ]
 
 [[package]]
 name = "skyward-omapi"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "skyward-binder",
@@ -2686,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-pack"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2704,7 +2712,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-preview"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "png",
@@ -2721,9 +2729,10 @@ dependencies = [
 
 [[package]]
 name = "skyward-programs"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
+ "object",
  "roxmltree",
  "skyward-config",
  "skyward-omapi",
@@ -2733,11 +2742,11 @@ dependencies = [
 
 [[package]]
 name = "skyward-root"
-version = "0.5.1"
+version = "0.6.2"
 
 [[package]]
 name = "skyward-sys"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -2746,7 +2755,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-system-init"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -2759,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-systems"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "abootimg-oxide",
  "anyhow",
@@ -2778,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-ui"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -2813,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-vab"
-version = "0.5.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -2828,6 +2837,16 @@ name = "smallvec"
 version = "1.16.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b3dc8af474f516a851ff4bd12db780f948b9250ad37211e4eec0bccea54e01b"
+
+[[package]]
+name = "sntpc"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "294278b134cd7d06d7f22eca970aebe38707864c080f66547f9ad26327534af3"
+dependencies = [
+ "cfg-if",
+ "miniloop",
+]
 
 [[package]]
 name = "spin"

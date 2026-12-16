@@ -2,12 +2,12 @@
 resolver = "3"
 members = [
     "crates/skyward",
-    "crates/skyward-root",
     "crates/skyward-config",
     "crates/skyward-binder",
     "crates/skyward-backup",
     "crates/skyward-block",
     "crates/skyward-vab",
+    "crates/skyward-root",
     "crates/skyward-modules",
     "crates/skyward-omapi",
     "crates/skyward-programs",
@@ -28,9 +28,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.2"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 
 # A dependency that nothing built of its package uses stops the build: one
 # that only the phone's build uses is listed among the phone's.

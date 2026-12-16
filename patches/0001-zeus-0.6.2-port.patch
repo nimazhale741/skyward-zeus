@@ -1,10 +1,13 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index b29963d..0ff64f2 100644
+index b29963d..52a1a00 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -2465,6 +2465,8 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+@@ -2463,8 +2463,10 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+ 
+ [[package]]
  name = "skyward"
- version = "0.6.1"
+-version = "0.6.1"
++version = "0.6.2"
  dependencies = [
 + "abootimg-oxide",
 + "aes-gcm",
@@ -28,19 +31,212 @@ index b29963d..0ff64f2 100644
   "skyward-sys",
   "skyward-systems",
   "skyward-ui",
-@@ -2735,6 +2740,10 @@ dependencies = [
+@@ -2498,7 +2503,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-backup"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "hex",
+@@ -2513,7 +2518,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-binder"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "libc",
+@@ -2522,7 +2527,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-block"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "hex",
+@@ -2534,7 +2539,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-bootimg"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "abootimg-oxide",
+  "anyhow",
+@@ -2546,7 +2551,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-config"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "serde",
+@@ -2555,7 +2560,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-crypto"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "aes-gcm",
+  "anyhow",
+@@ -2571,7 +2576,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-files"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "libc",
+@@ -2579,7 +2584,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-info"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "libc",
+@@ -2594,7 +2599,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-install"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "abootimg-oxide",
+  "android-sparse-image",
+@@ -2626,7 +2631,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-lp"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "sha2 0.10.9",
+@@ -2635,7 +2640,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-modules"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "libc",
+@@ -2644,7 +2649,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-mtp"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "jiff",
+@@ -2657,7 +2662,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-net"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "aes",
+  "anyhow",
+@@ -2680,7 +2685,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-omapi"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "skyward-binder",
+@@ -2689,7 +2694,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-pack"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -2707,7 +2712,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-preview"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "png",
+@@ -2724,7 +2729,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-programs"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "object",
+@@ -2735,9 +2740,13 @@ dependencies = [
   "tempfile",
  ]
  
 +[[package]]
 +name = "skyward-root"
-+version = "0.6.1"
++version = "0.6.2"
 +
  [[package]]
  name = "skyward-sys"
- version = "0.6.1"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "libc",
+@@ -2746,7 +2755,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-system-init"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "libc",
+@@ -2759,7 +2768,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-systems"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "abootimg-oxide",
+  "anyhow",
+@@ -2778,7 +2787,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-ui"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "ab_glyph",
+  "ab_glyph_rasterizer",
+@@ -2813,7 +2822,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "skyward-vab"
+-version = "0.6.1"
++version = "0.6.2"
+ dependencies = [
+  "anyhow",
+  "libc",
 diff --git a/Cargo.toml b/Cargo.toml
-index 9d47205..a40a830 100644
+index 9d47205..4d7a4ed 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -7,6 +7,7 @@ members = [
@@ -51,6 +247,15 @@ index 9d47205..a40a830 100644
      "crates/skyward-modules",
      "crates/skyward-omapi",
      "crates/skyward-programs",
+@@ -27,7 +28,7 @@ members = [
+ ]
+ 
+ [workspace.package]
+-version = "0.6.1"
++version = "0.6.2"
+ edition = "2024"
+ license = "AGPL-3.0-or-later"
+ 
 diff --git a/crates/skyward-binder/src/parcel.rs b/crates/skyward-binder/src/parcel.rs
 index 0e6e510..6c79cfa 100644
 --- a/crates/skyward-binder/src/parcel.rs
