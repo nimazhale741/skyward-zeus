@@ -12,7 +12,7 @@ pub const LATEST: &str = "https://api.github.com/repos/LyraVoid/FolkPatch/releas
 
 /// Where GitHub answers which KernelPatch release, and so which kernel
 /// patch image, the newest FolkPatch manager carries.
-pub const KERNELPATCH_LATEST: &str = "https://api.github.com/repos/bmax121/KernelPatch/releases/latest";
+pub const KERNELPATCH_LATEST: &str = "https://api.github.com/repos/LyraVoid/KernelPatch/releases/latest";
 
 /// The version of GitHub's API the answer is read as.
 const API_VERSION: &str = "2022-11-28";
